@@ -779,11 +779,11 @@ def check_link(link_id: int, trigger: str = "manual", actor: str = "system", aud
 
 
 TZ = ZoneInfo("America/Chicago")   # Lubbock
-SLOTS = (12, 15)                     # every linked page is checked at noon and 3 pm, Lubbock time
+SLOTS = tuple(range(24))             # every linked page is checked every hour, on the hour (Lubbock time)
 
 
 def next_slot(t: datetime) -> datetime:
-    """The first check time strictly after t. Built from the local date, so noon stays noon across daylight saving."""
+    """The first check time strictly after t. Built from the local date, so the hours stay put across daylight saving."""
     day = t.astimezone(TZ).date()
     for d in (day, day + timedelta(days=1)):
         for h in SLOTS:

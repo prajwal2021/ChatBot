@@ -63,7 +63,7 @@ export default function SnPublishPage() {
           <p className="min-w-0 flex-1">
             <b>{f.feed_on ? "The live chatbot answers from the latest release." : "The live chatbot is not taking releases."}</b>{" "}
             {f.version ? `Release ${f.version} gives it ${f.entries.toLocaleString()} articles: everything published that isn't Internal only. ` : "Nothing is released yet. "}
-            {f.feed_on ? "Each new release reaches it at its next check (within about 30 minutes)."
+            {f.feed_on ? "Each new release reaches it at its next check (every minute), loaded within a few minutes."
               : f.feed_ready ? "It keeps what it has until the switch is turned on." : "The connection to the live chatbot is not set up on this server yet."}
           </p>
           {f.is_admin && f.feed_ready && (

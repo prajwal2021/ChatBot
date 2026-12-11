@@ -59,7 +59,7 @@ export default function SnWebPagesPage() {
 
   return (
     <Page wide>
-      <PageHeader title="Web pages" description="Every page is checked at 12 pm and 3 pm (Lubbock time). When one changes, the AI suggests updates to the articles in its categories."
+      <PageHeader title="Web pages" description="Every page is checked every hour, on the hour. When one changes, the AI suggests updates to the articles in its categories."
         actions={admin && cats.data?.categories.length ? <Button variant="primary" onClick={() => setAdding("new")}><Plus className="size-3.5" /> Add a web page</Button> : null} />
       {error && <ErrorNote>{error}</ErrorNote>}
       {!links.data || !cats.data ? (!error && <Loading />) : cats.data.categories.length === 0 ? (

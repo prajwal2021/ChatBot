@@ -78,7 +78,7 @@ function DirectKb() {
           </div>
           <div className={cn("mb-4 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-xl border px-4 py-2.5 text-[13px]", d.state.feed_on ? "border-blue-200 bg-blue-50/60 text-blue-950" : "border-orange-200 bg-orange-50 text-orange-900")}>
             <FileText className="size-4 shrink-0" />
-            <span>{d.state.feed_on ? <>The live chatbot answers from release {d.release.number}, cut {ago(d.release.at)}. Each new release reaches it within 30 minutes.</>
+            <span>{d.state.feed_on ? <>The live chatbot answers from release {d.release.number}, cut {ago(d.release.at)}. Each new release reaches it within a few minutes.</>
               : <>The live chatbot is not taking releases. It keeps what it last loaded until this is turned on.</>}</span>
             {d.state.is_admin && <button onClick={flip} disabled={busy} className="ml-auto text-xs font-medium underline disabled:opacity-50">{busy ? "Saving…" : d.state.feed_on ? "Turn off" : "Turn on"}</button>}
           </div>

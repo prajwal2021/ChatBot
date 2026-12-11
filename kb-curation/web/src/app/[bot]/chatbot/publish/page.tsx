@@ -59,7 +59,7 @@ export default function ChatbotPublishPage() {
           <Info className="size-4 shrink-0" />
           <p className="min-w-0 flex-1">
             <b>{src.feed_on ? "The live chatbot answers from this knowledge base." : "The live chatbot answers from its own Word document."}</b>{" "}
-            {src.feed_on ? "Each version you publish here reaches it at its next check (within about 30 minutes)."
+            {src.feed_on ? "Each version you publish here reaches it at its next check (every minute), loaded within a few minutes."
               : src.feed_ready ? "Publishing here does not change what students see until the switch is turned on." : "The connection to the live chatbot is not set up on this server yet, so publishing here does not change what students see."}
           </p>
           {admin && src.feed_ready && (

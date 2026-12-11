@@ -538,7 +538,10 @@ async def _emit_full_kb_trace(
 
 # ── KB auto-sync (per-agent) ───────────────────────────────────────────────────
 
-KB_POLL_MINUTES = int(os.getenv("KB_POLL_MINUTES", "30"))
+KB_POLL_MINUTES = int(os.getenv("KB_POLL_MINUTES", "1"))
+# A SharePoint document (an agent whose KB Curation feed is off) is downloaded whole to see if it changed, so it is
+# read less often than KB Curation, which says its version first and is only downloaded when that changed.
+KB_SHAREPOINT_POLL_MINUTES = int(os.getenv("KB_SHAREPOINT_POLL_MINUTES", "30"))
 
 # hash state per agent_id
 _kb_hashes_path = _Path(__file__).parent / "logs" / "kb_hashes.json"
@@ -707,11 +710,13 @@ _kb_feed_version: dict[str, int | None] = {}
 _kb_checked_at: dict[str, str] = {}
 _kb_loading: set[str] = set()
 _kb_scheduler = None
+_sharepoint_checked: dict[str, float] = {}
 
 
-def _kb_curation_feed(agent_id: str) -> tuple[bool | None, bytes, str, int | None]:
+def _kb_curation_feed(agent_id: str, known_version: int | None = None) -> tuple[bool | None, bytes | None, str, int | None]:
     """(on, document bytes, file name, version). on is None when KB Curation could not be asked: the caller then keeps
-    whatever is indexed now instead of flipping source on a network blip."""
+    whatever is indexed now instead of flipping source on a network blip. The bytes are None when KB Curation's
+    version is `known_version` (already loaded): the document is only built and downloaded when it changed."""
     if not (KB_CURATION_URL and KB_CURATION_FEED_TOKEN):
         return False, b"", "", None
     import requests
@@ -724,6 +729,8 @@ def _kb_curation_feed(agent_id: str) -> tuple[bool | None, bytes, str, int | Non
         info = st.json()
         if not info.get("enabled"):
             return False, b"", "", None
+        if known_version is not None and info.get("version") == known_version:
+            return True, None, "", known_version
         doc = requests.get(f"{KB_CURATION_URL}/api/chatbot-feed/{agent_id}/document", headers=headers, timeout=120, verify=KB_CURATION_VERIFY_TLS)
         doc.raise_for_status()
         if doc.content[:2] != b"PK":
@@ -738,12 +745,22 @@ def _kb_curation_feed(agent_id: str) -> tuple[bool | None, bytes, str, int | Non
 async def _check_agent(agent_id: str, cfg: dict) -> None:
     url = cfg.get("kb_url", "")
     # network calls run in a worker thread, so a slow KB Curation or SharePoint never holds up people chatting
-    on, fed, fed_name, fed_version = await asyncio.to_thread(_kb_curation_feed, agent_id)
+    known = _kb_feed_version.get(agent_id) if (_kb_hashes.get(agent_id) or "").startswith(_KBC) else None
+    on, fed, fed_name, fed_version = await asyncio.to_thread(_kb_curation_feed, agent_id, known)
     if on is None:
         return
-    _kb_checked_at[agent_id] = datetime.now(timezone.utc).isoformat()
-    if not on and not url:
+    if on and fed is None:                                   # same version as the one loaded: nothing to download
+        _kb_checked_at[agent_id] = datetime.now(timezone.utc).isoformat()
         return
+    if not on and not url:
+        _kb_checked_at[agent_id] = datetime.now(timezone.utc).isoformat()
+        return
+    if not on:
+        last = _sharepoint_checked.get(agent_id)
+        if last and (time.monotonic() - last) < KB_SHAREPOINT_POLL_MINUTES * 60 - 5:
+            return
+        _sharepoint_checked[agent_id] = time.monotonic()
+    _kb_checked_at[agent_id] = datetime.now(timezone.utc).isoformat()
     try:
         logger.info(f"KB watcher [{agent_id}]: checking...")
         if on:
@@ -791,7 +808,8 @@ async def lifespan(app: FastAPI):
         scheduler = _kb_scheduler = AsyncIOScheduler()
         # The first check runs right away but no longer holds up the start: the chatbot answers from what is
         # already indexed while a changed document is read. One check at a time (the scheduler's default).
-        scheduler.add_job(_check_all_agents, "interval", minutes=KB_POLL_MINUTES, next_run_time=datetime.now(timezone.utc))
+        scheduler.add_job(_check_all_agents, "interval", minutes=KB_POLL_MINUTES, next_run_time=datetime.now(timezone.utc),
+                          coalesce=True, max_instances=1, misfire_grace_time=None)   # a long re-index just delays the next check
         scheduler.start()
         logger.info(f"KB watcher: polling every {KB_POLL_MINUTES} min for agents: {active}")
     yield

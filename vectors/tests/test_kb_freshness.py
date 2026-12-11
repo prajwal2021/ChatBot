@@ -41,6 +41,42 @@ class KbFreshnessTests(unittest.TestCase):
         self.assertEqual(cleared, [])
         self.assertEqual(main._kb_feed_version["lms"], 4)
 
+    def test_the_document_is_only_downloaded_when_the_version_changed(self):
+        calls = []
+
+        class R:
+            def __init__(self, url):
+                self.url, self.status_code = url, 200
+                self.content = b"PK doc"
+
+            def raise_for_status(self):
+                pass
+
+            def json(self):
+                return {"enabled": True, "version": 5, "entries": 2}
+
+        def get(url, **kw):
+            calls.append(url.rsplit("/", 1)[-1])
+            return R(url)
+
+        with patch.object(main, "KB_CURATION_URL", "https://kbc"), patch.object(main, "KB_CURATION_FEED_TOKEN", "t"), \
+             patch("requests.get", side_effect=get):
+            self.assertEqual(main._kb_curation_feed("lms", 5), (True, None, "", 5))
+            self.assertEqual(calls, ["lms"])                       # only the small status call
+            on, data, _, version = main._kb_curation_feed("lms", 4)
+            self.assertEqual((on, data, version), (True, b"PK doc", 5))
+            self.assertEqual(calls, ["lms", "lms", "document"])
+
+    def test_an_unchanged_version_loads_nothing_but_counts_as_a_check(self):
+        main._kb_feed_version["lms"] = 5
+        with patch.object(main, "_kb_curation_feed", return_value=(True, None, "", 5)) as feed, \
+             patch.object(main, "run_ingestion_from_bytes") as ingest, \
+             patch.dict(main._kb_hashes, {"lms": "kbc:abc"}, clear=False):
+            asyncio.run(main._check_agent("lms", {"collection": "lms", "kb_url": ""}))
+        feed.assert_called_once_with("lms", 5)
+        self.assertFalse(ingest.called)
+        self.assertIn("lms", main._kb_checked_at)
+
     def test_agents_lists_the_version_and_the_schedule(self):
         main._kb_feed_version["lms"] = 7
         with patch.object(main, "_next_kb_check", return_value="2026-12-10T03:00:00+00:00"):
