@@ -8,6 +8,7 @@ import { cn } from "@/lib/utils";
 export type Project = {
   id: number; name: string; description: string; is_public: boolean; owner: { id: number; name: string };
   role: "owner" | "member" | "visitor"; can_upload: boolean; can_see_chats: boolean; members: number; files: number; updated_at: string;
+  team_can_ask: boolean;   // the owner or a member is on the dev team: Team KB can search it
   people?: { id: number; name: string }[];
 };
 

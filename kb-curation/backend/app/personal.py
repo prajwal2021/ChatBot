@@ -263,17 +263,19 @@ def words(text: str) -> list[str]:
     return [w for w in WORD.findall(text.lower()) if w not in STOP and len(w) > 1]
 
 
-def search(db: Session, project_id: int, question: str, source_ids: list[int] | None, k: int = TOP_K) -> list[dict]:
-    """The passages that best answer the question, from the project's chosen sources. Two rankings, one by keywords
-    (BM25) and one by meaning (cosine over embeddings), merged by reciprocal rank fusion."""
-    q = (select(PkChunk, PkSource.title).join(PkSource, PkSource.id == PkChunk.source_id)
-         .where(PkChunk.project_id == project_id, PkSource.project_id == project_id))
+def search(db: Session, project_ids: list[int], question: str, source_ids: list[int] | None, k: int = TOP_K) -> list[dict]:
+    """The passages that best answer the question, from these projects' chosen sources, each with who added it and
+    the project's name. Two rankings, one by keywords (BM25) and one by meaning (cosine over embeddings), merged by
+    reciprocal rank fusion."""
+    q = (select(PkChunk, PkSource.title, User.name, PkProject.name).join(PkSource, PkSource.id == PkChunk.source_id)
+         .join(User, User.id == PkSource.user_id).join(PkProject, PkProject.id == PkSource.project_id)
+         .where(PkChunk.project_id.in_(project_ids), PkSource.project_id == PkChunk.project_id))
     if source_ids:
         q = q.where(PkChunk.source_id.in_(source_ids))
     rows = db.execute(q).all()
     if not rows:
         return []
-    docs = [words(f"{title} {c.text}") for c, title in rows]
+    docs = [words(f"{title} {c.text}") for c, title, _, _ in rows]
     qw = words(question)
     n = len(docs)
     avg = sum(len(d) for d in docs) / n or 1
@@ -283,7 +285,7 @@ def search(db: Session, project_id: int, question: str, source_ids: list[int] | 
         tf = Counter(d)
         bm.append(sum(math.log(1 + (n - df[w] + 0.5) / (df[w] + 0.5)) * tf[w] * 2.2 / (tf[w] + 1.2 * (0.25 + 0.75 * len(d) / avg)) for w in qw if w in tf))
     ranks: list[list[int]] = [[i for i in sorted(range(n), key=lambda i: -bm[i]) if bm[i] > 0][:40]]
-    have = [i for i, (c, _) in enumerate(rows) if c.embedding]
+    have = [i for i, (c, *_) in enumerate(rows) if c.embedding]
     qv = embed([question]) if have else None
     if qv:
         dim = qv[0].shape[0] * 4                              # passages embedded with another model are left to the keyword ranking
@@ -297,7 +299,8 @@ def search(db: Session, project_id: int, question: str, source_ids: list[int] | 
         for pos, i in enumerate(r):
             score[i] += 1 / (60 + pos)
     best = [i for i, _ in score.most_common(k)]
-    return [{"source_id": rows[i][0].source_id, "title": rows[i][1], "position": rows[i][0].position, "text": rows[i][0].text} for i in best]
+    return [{"source_id": rows[i][0].source_id, "title": rows[i][1], "position": rows[i][0].position, "text": rows[i][0].text,
+             "by": rows[i][2], "project": rows[i][3]} for i in best]
 
 
 SYSTEM = ("You answer questions from a person's own private documents and notes. Use only the numbered passages you are given. "
@@ -311,8 +314,8 @@ def answer(question: str, passages: list[dict], history: list[dict]) -> str:
         return "I could not find anything about that in the selected sources."
     if not ai.enabled():
         return "The AI is off on this server, so here are the passages that match best:\n\n" + "\n\n".join(
-            f"[{i}] {p['title']}\n{p['text'][:500]}" for i, p in enumerate(passages[:4], 1))
-    ctx = "\n\n".join(f"[{i}] From “{p['title']}”:\n{p['text']}" for i, p in enumerate(passages, 1))
+            f"[{i}] {p['title']} (added by {p['by']}, {p['project']})\n{p['text'][:500]}" for i, p in enumerate(passages[:4], 1))
+    ctx = "\n\n".join(f"[{i}] From “{p['title']}” (added by {p['by']}, {p['project']}):\n{p['text']}" for i, p in enumerate(passages, 1))
     msgs = [*history[-6:], {"role": "user", "content": f"Passages:\n\n{ctx}\n\nQuestion: {question}"}]
     try:
         return ai.ask(SYSTEM, msgs, kind="personal", max_tokens=4000, timeout=120, temperature=0.1)
@@ -364,9 +367,12 @@ def project_dict(db: Session, p: PkProject, a: Access) -> dict:
     owner = db.get(User, p.owner_id)
     members = db.scalar(select(func.count()).select_from(PkMember).where(PkMember.project_id == p.id)) or 0
     files = db.scalar(select(func.count()).select_from(PkSource).where(PkSource.project_id == p.id)) or 0
+    # Team KB searches every project a dev team member owns or is in: everyone in it should be told
+    team_can_ask = bool(owner and owner.team_role) or db.scalar(select(func.count()).select_from(PkMember).join(User, User.id == PkMember.user_id)
+                                                                 .where(PkMember.project_id == p.id, User.team_role.is_not(None))) > 0
     return {"id": p.id, "name": p.name, "description": p.description, "is_public": p.is_public,
             "owner": {"id": p.owner_id, "name": owner.name if owner else ""}, "role": a.role, "can_upload": a.can_upload,
-            "can_see_chats": a.can_see_chats, "members": members + 1, "files": files, "updated_at": p.updated_at}
+            "can_see_chats": a.can_see_chats, "members": members + 1, "files": files, "updated_at": p.updated_at, "team_can_ask": team_can_ask}
 
 
 class MemberIn(BaseModel):
@@ -719,6 +725,20 @@ class AskIn(BaseModel):
     chat_id: int | None = None
 
 
+def run_ask(db: Session, past: list[dict], question: str, project_ids: list[int], source_ids: list[int] | None) -> tuple[str, list[dict]]:
+    """Search these projects and answer, given the chat so far. Returns the answer and the passages it cited.
+    Shared by project chats and Team KB. 502 when the AI fails."""
+    last = next((m["content"] for m in reversed(past) if m["role"] == "user"), "")
+    passages = search(db, project_ids, f"{last} {question}" if last and len(words(question)) < 4 else question, source_ids)   # a short follow-up leans on the question before it
+    try:
+        text = answer(question, passages, [{"role": m["role"], "content": m["content"]} for m in past])
+    except PkError as e:
+        raise HTTPException(502, str(e)) from e
+    used = sorted({int(n) for n in re.findall(r"\[(\d+)\]", text) if 0 < int(n) <= len(passages)})
+    return text, [{"n": n, "source_id": passages[n - 1]["source_id"], "title": passages[n - 1]["title"], "snippet": passages[n - 1]["text"][:700],
+                   "by": passages[n - 1]["by"], "project": passages[n - 1]["project"]} for n in used]
+
+
 @router.post("/projects/{pid}/ask")
 def ask(pid: int, b: AskIn, user: User = Depends(pk_user), db: Session = Depends(get_db)):
     a = access(db, user, pid)
@@ -734,14 +754,7 @@ def ask(pid: int, b: AskIn, user: User = Depends(pk_user), db: Session = Depends
         if c is None or c.project_id != pid or c.user_id != user.id:     # a teammate's chat is read-only: you can't ask in it
             raise HTTPException(404, "That chat does not exist.")
     past = messages(db, c) if c else []
-    last = next((m["content"] for m in reversed(past) if m["role"] == "user"), "")
-    passages = search(db, pid, f"{last} {question}" if last and len(words(question)) < 4 else question, ids or None)   # a short follow-up leans on the question before it
-    try:
-        text = answer(question, passages, [{"role": m["role"], "content": m["content"]} for m in past])
-    except PkError as e:
-        raise HTTPException(502, str(e)) from e
-    used = sorted({int(n) for n in re.findall(r"\[(\d+)\]", text) if 0 < int(n) <= len(passages)})
-    cites = [{"n": n, "source_id": passages[n - 1]["source_id"], "title": passages[n - 1]["title"], "snippet": passages[n - 1]["text"][:700]} for n in used]
+    text, cites = run_ask(db, past, question, [pid], ids or None)
     if c is None:
         c = PkChat(project_id=pid, user_id=user.id, title=question[:80], visitor=a.role == "visitor")
         db.add(c)

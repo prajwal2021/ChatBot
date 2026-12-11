@@ -6,7 +6,8 @@ import { cn } from "@/lib/utils";
 import { useUrlState } from "@/lib/url-state";
 import { Avatar, Badge, Button, Card, Drawer, ErrorNote, inputCls, Label, Loading, Page, PageHeader, Switch, useToast } from "@/components/ui";
 
-type User = { id: number; name: string; is_admin: boolean; kb_ids: number[]; cat_ids: number[]; personal_kb: boolean; pk_can_create: boolean; created_at: string };
+type User = { id: number; name: string; is_admin: boolean; kb_ids: number[]; cat_ids: number[]; personal_kb: boolean; pk_can_create: boolean; team_role: TeamRole | null; created_at: string };
+type TeamRole = "member" | "manager";
 type Bot = { id: number; key: string; name: string };
 type Cat = { id: number; chatbot_id: number; parent_id: number | null; path: string; depth: number };
 type Grant = { kb_ids: number[]; cat_ids: number[] };
@@ -158,6 +159,7 @@ export default function UsersPage() {
                         ? <Badge tone="blue">{u.is_admin || u.pk_can_create ? "Uses · Creates projects" : "Uses"}</Badge>
                         : <Badge tone="outline">No access</Badge>}
                       {pkOnly(u) && <span className="ml-2 text-xs text-muted">Personal KB only</span>}
+                      {u.team_role && <span className="ml-2 text-xs text-muted">· Dev team{u.team_role === "manager" ? " (Manager)" : ""}</span>}
                     </td>
                     <td className="px-3 py-2.5 text-right">
                       <Button size="sm" onClick={(e) => { e.stopPropagation(); setOpen(u); }}>Edit</Button>
@@ -187,6 +189,7 @@ function UserDrawer({ user, self, bots, cats, onClose, onDone }: { user: User | 
   const [grant, setGrant] = useState<Grant>({ kb_ids: user?.kb_ids ?? [], cat_ids: user?.cat_ids ?? [] });
   const [pkUse, setPkUse] = useState(user?.personal_kb ?? true);
   const [pkCreate, setPkCreate] = useState(user?.pk_can_create ?? true);
+  const [team, setTeam] = useState<TeamRole | null>(user?.team_role ?? null);   // null: not on the dev team
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
 
@@ -195,7 +198,7 @@ function UserDrawer({ user, self, bots, cats, onClose, onDone }: { user: User | 
   const save = async () => {
     setBusy(true);
     setErr("");
-    const body = { is_admin: isAdmin, ...grant, personal_kb: pkUse, pk_can_create: pkCreate };
+    const body = { is_admin: isAdmin, ...grant, personal_kb: pkUse, pk_can_create: pkCreate, team_role: isAdmin || pkUse ? team : null };
     try {
       if (user) {
         await api(`/api/admin/users/${user.id}`, { method: "PATCH", body: newPw ? { ...body, password } : body });
@@ -267,8 +270,25 @@ function UserDrawer({ user, self, bots, cats, onClose, onDone }: { user: User | 
           <div className="space-y-3">
             <Switch on={isAdmin || pkUse} onChange={setPkUse} disabled={isAdmin} label="Can use Personal KB"
               hint="Join projects they're added to, ask questions, and browse Other KBs." />
-            <Switch on={isAdmin || (pkUse && pkCreate)} onChange={setPkCreate} disabled={isAdmin || !pkUse} label="Can create projects"
-              hint="Off: they only work in projects someone else adds them to." />
+            {(isAdmin || pkUse) && (
+              <div className="ml-4 space-y-3 border-l-2 border-line pl-4">
+                <Switch on={isAdmin || pkCreate} onChange={setPkCreate} disabled={isAdmin} label="Can create projects"
+                  hint="Off: they only work in projects someone else adds them to." />
+                <Switch on={team !== null} onChange={(on) => setTeam(on ? "member" : null)} label="Part of the dev team"
+                  hint="Opens Team KB. They can ask about the work of everyone on the dev team, private projects included, and the team can ask about theirs." />
+                {team && (
+                  <div role="radiogroup" aria-label="Role" className="ml-4 border-l-2 border-line pl-4">
+                    <p className="mb-1.5 text-[13px] font-medium">Role</p>
+                    {([["member", "Team member"], ["manager", "Manager"]] as const).map(([v, label]) => (
+                      <label key={v} className="flex cursor-pointer items-center gap-2 py-0.5 text-[13px]">
+                        <input type="radio" name="team-role" className="accent-ink" checked={team === v} onChange={() => setTeam(v)} />{label}
+                      </label>
+                    ))}
+                    <p className="mt-1 text-xs text-muted">A label for now: both roles see the same.</p>
+                  </div>
+                )}
+              </div>
+            )}
           </div>
           {isAdmin && <p className="mt-3 rounded-[10px] border border-blue-100 bg-blue-50 px-3 py-2 text-xs text-blue-800">Admins can always use Personal KB and create projects.</p>}
         </section>

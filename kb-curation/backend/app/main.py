@@ -8,6 +8,7 @@ import re
 import secrets
 from contextlib import asynccontextmanager
 from datetime import timedelta
+from typing import Literal
 
 from fastapi import APIRouter, Cookie, Depends, FastAPI, HTTPException, Query, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
@@ -15,7 +16,7 @@ from pydantic import BaseModel
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.orm import Session
 
-from . import ai, categorize, cb_api, chat_test, support, chatbot_kb, docgen, gdocs, pipeline, publish, review, scope, servicenow, sn_api, personal
+from . import ai, categorize, cb_api, chat_test, support, chatbot_kb, docgen, gdocs, pipeline, publish, review, scope, servicenow, sn_api, personal, team
 from .config import DATA_DIR, EXTRA_ORIGINS, WEB_ORIGIN
 from .crawler import canon
 from .db import Base, SessionLocal, engine, get_db
@@ -105,7 +106,8 @@ async def lifespan(_: FastAPI):
             con.exec_driver_sql(f"ALTER TABLE {table} ADD COLUMN IF NOT EXISTS project_id INTEGER REFERENCES pk_projects(id) ON DELETE CASCADE")
             con.exec_driver_sql(f"CREATE INDEX IF NOT EXISTS ix_{table}_project_id ON {table} (project_id)")
         con.exec_driver_sql("ALTER TABLE pk_chats ADD COLUMN IF NOT EXISTS visitor BOOLEAN NOT NULL DEFAULT false")
-        con.exec_driver_sql("DELETE FROM pk_chats WHERE project_id IS NULL")
+        con.exec_driver_sql("ALTER TABLE pk_chats ADD COLUMN IF NOT EXISTS about VARCHAR(20)")
+        con.exec_driver_sql("DELETE FROM pk_chats WHERE project_id IS NULL AND about IS NULL")   # Team KB chats have no project: keep them
         con.exec_driver_sql("DELETE FROM pk_sources WHERE project_id IS NULL")   # their passages go with them (cascade)
     seed()
     # Previous architecture, hidden for now: the website crawler and its schedule (it can call OpenAI on every run).
@@ -137,6 +139,7 @@ app.include_router(sn_api.router)   # ServiceNow: locked the same way inside sn_
 app.include_router(sn_api.public)   # ServiceNow: image files and the token-guarded import
 app.include_router(cb_api.feed)     # the live chatbot reads the published chatbot KB here, with its own token
 app.include_router(personal.router)  # Personal KB: each person's own files, notes and chat, private to them
+app.include_router(team.router)      # Team KB: the dev team asks about each other's Personal KB projects
 app.include_router(cb_api.router)   # Chatbot KB: the chatbot's own knowledge base, fed by published articles
 app.include_router(chat_test.router)  # "Try it in the chatbot": ask the live chatbot from an article page
 app.include_router(support.public)    # the public support site: no sign-in
@@ -207,7 +210,7 @@ def me(user: User = Depends(current_user)):
     they can use, so sign-in takes them straight there."""
     pk = bool(user.is_admin or user.personal_kb)
     return {"id": user.id, "name": user.name, "is_admin": bool(user.is_admin), "personal_kb": pk,
-            "pk_can_create": bool(user.is_admin or user.pk_can_create),
+            "pk_can_create": bool(user.is_admin or user.pk_can_create), "team_role": user.team_role if pk else None,
             "pk_only": pk and not user.is_admin and not user.kb_ids and not user.cat_ids}
 
 
@@ -1036,6 +1039,9 @@ def sync_document(bot: Chatbot = Depends(get_bot), db: Session = Depends(get_db)
 # Admins add users with a starting password; users change it themselves in Settings. For a forgotten password an
 # admin sets a new one, which signs that user out everywhere. Names can't change: History stores them as text.
 
+TeamRole = Literal["member", "manager"]
+
+
 class NewUserIn(BaseModel):
     name: str
     password: str
@@ -1044,6 +1050,7 @@ class NewUserIn(BaseModel):
     cat_ids: list[int] = []
     personal_kb: bool = True
     pk_can_create: bool = True
+    team_role: TeamRole | None = None
 
 
 class UserIn(BaseModel):
@@ -1052,12 +1059,14 @@ class UserIn(BaseModel):
     cat_ids: list[int] | None = None
     personal_kb: bool | None = None
     pk_can_create: bool | None = None
+    team_role: TeamRole | None = None   # applied only when sent: null clears it
     password: str | None = None       # a new password, set by an admin
 
 
 def user_dict(u: User) -> dict:
     return {"id": u.id, "name": u.name, "is_admin": bool(u.is_admin), "kb_ids": u.kb_ids or [], "cat_ids": u.cat_ids or [],
-            "personal_kb": bool(u.personal_kb), "pk_can_create": bool(u.pk_can_create), "created_at": u.created_at}
+            "personal_kb": bool(u.personal_kb), "pk_can_create": bool(u.pk_can_create), "team_role": u.team_role,
+            "created_at": u.created_at}
 
 
 def _kb_ids(db: Session, ids: list[int]) -> list[int]:
@@ -1105,7 +1114,8 @@ def create_user(b: NewUserIn, _: User = Depends(require_admin), db: Session = De
     if len(b.password) < MIN_PASSWORD:
         raise HTTPException(400, f"Password must be at least {MIN_PASSWORD} characters.")
     u = User(name=name, password_hash=hash_password(b.password), is_admin=b.is_admin, kb_ids=_kb_ids(db, b.kb_ids),
-             cat_ids=_cat_ids(db, b.cat_ids), personal_kb=b.personal_kb, pk_can_create=b.pk_can_create)
+             cat_ids=_cat_ids(db, b.cat_ids), personal_kb=b.personal_kb, pk_can_create=b.pk_can_create,
+             team_role=b.team_role if b.is_admin or b.personal_kb else None)   # Team KB lives inside Personal KB
     db.add(u)
     db.commit()
     return user_dict(u)
@@ -1133,6 +1143,10 @@ def update_user(uid: int, b: UserIn, me: User = Depends(require_admin), db: Sess
         u.kb_ids = _kb_ids(db, b.kb_ids)
     if b.cat_ids is not None:
         u.cat_ids = _cat_ids(db, b.cat_ids)
+    if "team_role" in b.model_fields_set:
+        u.team_role = b.team_role
+    if not (u.is_admin or u.personal_kb):
+        u.team_role = None   # Team KB lives inside Personal KB
     db.commit()
     return user_dict(u)
 

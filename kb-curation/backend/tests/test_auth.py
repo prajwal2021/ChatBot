@@ -71,9 +71,10 @@ def test_routes_need_login() -> None:
 
 def test_only_login_is_public() -> None:
     from app.personal import pk_user
+    from app.team import team_user
 
-    def needs_login(r: APIRoute) -> bool:                   # pk_user itself depends on current_user
-        return any(d.call in (current_user, pk_user) for d in r.dependant.dependencies)
+    def needs_login(r: APIRoute) -> bool:                   # pk_user depends on current_user, team_user on pk_user
+        return any(d.call in (current_user, pk_user, team_user) for d in r.dependant.dependencies)
 
     # routes added straight on `app` are the only ones outside the locked router
     direct = [r for r in app.routes if isinstance(r, APIRoute)]
@@ -126,7 +127,7 @@ def test_valid_session_gives_me(jane: User) -> None:
     s = LoginSession(token_hash=token_hash("tok"), user_id=1, expires_at=now() + timedelta(days=1))
     r = client_with(FakeDB(user=jane, session=s), "tok").get("/api/me")
     assert r.status_code == 200 and r.json() == {"id": 1, "name": "Jane Doe", "is_admin": False, "personal_kb": True,
-                                          "pk_can_create": True, "pk_only": True}   # no curation access: Personal KB only
+                                          "pk_can_create": True, "team_role": None, "pk_only": True}   # no curation access: Personal KB only
 
 
 def test_expired_session_is_refused_and_removed(jane: User) -> None:

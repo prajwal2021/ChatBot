@@ -29,6 +29,17 @@ def test_split_and_read(tmp_path) -> None:
         pass
 
 
+def test_answer_names_who_added_each_passage(monkeypatch) -> None:
+    from app import ai
+    from app import personal as pk
+
+    sent: dict = {}
+    monkeypatch.setattr(ai, "enabled", lambda: True)
+    monkeypatch.setattr(ai, "ask", lambda system, msgs, **kw: sent.setdefault("msgs", msgs) and "ok")
+    pk.answer("q", [{"source_id": 1, "title": "Leave policy", "position": 0, "text": "12 days", "by": "Pat", "project": "Handbook"}], [])
+    assert "From “Leave policy” (added by Pat, Handbook)" in sent["msgs"][-1]["content"]
+
+
 @needs_db
 def test_projects_and_access(env, monkeypatch, tmp_path) -> None:
     from fastapi.testclient import TestClient
@@ -168,6 +179,8 @@ def test_project_sources_and_chats(env, monkeypatch, tmp_path) -> None:
         r = c.post(f"{P}/ask", json={"question": "How much time off do staff get?"}).json()   # no shared words: found by meaning
         assert asked["passages"][0]["source_id"] == leave and all(x["source_id"] != elsewhere for x in asked["passages"])
         assert [x["n"] for x in r["message"]["citations"]] == [1] and r["message"]["citations"][0]["title"] == "Leave policy"
+        assert asked["passages"][0]["by"] == "Pat" and asked["passages"][0]["project"] == "Handbook"     # who added it, and where
+        assert r["message"]["citations"][0]["by"] == "Pat" and r["message"]["citations"][0]["project"] == "Handbook"
         pat_chat = r["chat"]["id"]
         c.post(f"{P}/ask", json={"question": "When does the garage open?", "source_ids": [leave], "chat_id": pat_chat})
         assert all(x["source_id"] == leave for x in asked["passages"]) and len(asked["history"]) == 2    # only the chosen source, with the chat so far

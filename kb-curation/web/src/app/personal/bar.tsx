@@ -4,7 +4,8 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { api } from "@/lib/api";
 
-export type Me = { id: number; name: string; is_admin: boolean; personal_kb: boolean; pk_can_create: boolean; pk_only: boolean };
+export type Me = { id: number; name: string; is_admin: boolean; personal_kb: boolean; pk_can_create: boolean; pk_only: boolean; team_role: "member" | "manager" | null };
+export const TEAM_NOTE = "The dev team can ask about your projects in Team KB, private ones too.";
 export const PK_OFF = "Personal KB is not turned on for your account.";
 
 /** The dark bar on top of every Personal KB page. Someone who can only use Personal KB gets Sign out, not a way back to curation. */

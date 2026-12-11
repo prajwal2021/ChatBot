@@ -1,5 +1,5 @@
 "use client";
-import { Globe, Lock, Plus, Search } from "lucide-react";
+import { Globe, Lock, Plus, Search, Users } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Suspense, useState, type ReactNode } from "react";
@@ -7,7 +7,7 @@ import { api, useApi } from "@/lib/api";
 import { useUrlState } from "@/lib/url-state";
 import { ago, cn } from "@/lib/utils";
 import { Avatar, Badge, Button, ErrorNote, inputCls, Label, Loading, Modal, Tabs, ToastProvider, useToast } from "@/components/ui";
-import { Bar, PK_OFF, type Me } from "./bar";
+import { Bar, PK_OFF, TEAM_NOTE, type Me } from "./bar";
 import { TeamPicker, type Member, type Project } from "./team";
 
 /* Personal KB: the projects you own or are in, and the public ones others shared (Other KBs). */
@@ -39,10 +39,14 @@ function Projects() {
             <h1 className="text-xl font-semibold tracking-tight">Personal KB</h1>
             <p className="mt-0.5 text-[13px] text-muted">Your projects, and public ones others shared.</p>
           </div>
-          {canCreate && <Button variant="primary" className="ml-auto" onClick={() => setCreating(true)}><Plus className="size-4" /> New project</Button>}
+          <div className="ml-auto flex items-center gap-2">
+            {me.data?.team_role && <Link href="/personal/team" className="inline-flex h-9 items-center gap-1.5 rounded-[10px] border border-line bg-white px-3 text-[13px] font-medium hover:border-neutral-300"><Users className="size-4" /> Team KB</Link>}
+            {canCreate && <Button variant="primary" onClick={() => setCreating(true)}><Plus className="size-4" /> New project</Button>}
+          </div>
         </div>
         <Tabs className="mb-4 mt-5" value={tab} onChange={setTab}
           items={[{ value: "mine", label: "Your projects", count: mine.data?.projects.length }, { value: "other", label: "Other KBs", count: other.data?.length }]} />
+        {me.data?.team_role && tab === "mine" && <p className="-mt-1 mb-4 flex items-center gap-1.5 text-xs text-muted"><Users className="size-3.5" /> {TEAM_NOTE}</p>}
 
         {tab === "mine" ? (
           mine.error && !mine.data ? <ErrorNote>{mine.error}</ErrorNote> : !mine.data ? <Loading /> : (

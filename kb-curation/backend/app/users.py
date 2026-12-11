@@ -52,6 +52,7 @@ def add_user_columns(con) -> None:
     con.exec_driver_sql("ALTER TABLE users ADD COLUMN IF NOT EXISTS cat_ids JSONB NOT NULL DEFAULT '[]'::jsonb")
     con.exec_driver_sql("ALTER TABLE users ADD COLUMN IF NOT EXISTS personal_kb BOOLEAN NOT NULL DEFAULT true")
     con.exec_driver_sql("ALTER TABLE users ADD COLUMN IF NOT EXISTS pk_can_create BOOLEAN NOT NULL DEFAULT true")
+    con.exec_driver_sql("ALTER TABLE users ADD COLUMN IF NOT EXISTS team_role VARCHAR(10)")
 
 
 def token_hash(token: str) -> str:

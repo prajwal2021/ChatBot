@@ -251,6 +251,7 @@ class User(Base):
     cat_ids: Mapped[list] = mapped_column(JSONB, default=list)       # sn_categories ids (with subcategories) a non-admin may open
     personal_kb: Mapped[bool] = mapped_column(Boolean, default=True)   # may use Personal KB (admins always may)
     pk_can_create: Mapped[bool] = mapped_column(Boolean, default=True) # may create Personal KB projects (admins always may)
+    team_role: Mapped[str | None] = mapped_column(String(10), nullable=True)   # member | manager; None: not on the dev team (Team KB)
     created_at: Mapped[datetime] = mapped_column(TS, default=now)
 
 
@@ -542,6 +543,7 @@ class PkChat(Base):
     project_id: Mapped[int | None] = mapped_column(ForeignKey("pk_projects.id", ondelete="CASCADE"), index=True)
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)   # whose chat
     visitor: Mapped[bool] = mapped_column(Boolean, default=False)         # asked as a visitor of a public project: private to them
+    about: Mapped[str | None] = mapped_column(String(20))                 # Team KB: everyone | manager | member | user:<id>; None: a project chat
     title: Mapped[str] = mapped_column(Text, default="New chat")
     created_at: Mapped[datetime] = mapped_column(TS, default=now)
     updated_at: Mapped[datetime] = mapped_column(TS, default=now)

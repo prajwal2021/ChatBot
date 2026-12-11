@@ -8,6 +8,7 @@ import { Avatar, Badge, Button, Drawer, ErrorNote, inputCls, Label, Loading, Mod
 import { ago, cn } from "@/lib/utils";
 import { Bar, PK_OFF, type Me } from "../bar";
 import { TeamPicker, type Member, type Project } from "../team";
+import { Answer, type Cite } from "../answer";
 
 /* Inside one Personal KB project: its files and notes, and chats that answer from them. What shows depends on your
    role: the owner does everything, a member what their two switches allow, a visitor (public project) reads and asks. */
@@ -17,7 +18,7 @@ type Source = {
   chars: number; chunks: number; embedded: boolean; updated_at: string; text?: string; cut?: boolean; added_by: string; mine: boolean;
 };
 type Sources = { sources: Source[]; ai: boolean; max_file_mb: number; types: string[]; bytes: number };
-type Cite = { n: number; source_id: number; title: string; snippet: string };
+// type Cite: moved to ../answer.tsx
 type Msg = { id: number; role: "user" | "assistant"; content: string; citations: Cite[]; source_ids: number[] };
 type Chat = { id: number; title: string; updated_at: string; by: string; mine: boolean };
 type Full = Project & { team: (Member & { added_at: string })[] };
@@ -189,9 +190,10 @@ function Personal() {
             </div>
             <p className="mt-1 flex items-start gap-1.5 text-xs text-muted">
               {visitor || p.is_public ? <><Globe className="mt-0.5 size-3 shrink-0" /> Public: anyone signed in can read and ask.</>
-                : p.members === 1 ? <><Lock className="mt-0.5 size-3 shrink-0" /> Just you. No one else can see, search or ask these sources, admins included.</>
+                : p.members === 1 ? <><Lock className="mt-0.5 size-3 shrink-0" /> Just you.{p.team_can_ask ? "" : " No one else can see, search or ask these sources, admins included."}</>
                 : <><Users className="mt-0.5 size-3 shrink-0" /> Shared with the {p.members} people in this project.</>}
             </p>
+            {p.team_can_ask && <p className="mt-1 flex items-start gap-1.5 text-xs text-muted"><Users className="mt-0.5 size-3 shrink-0" /> The dev team can also ask about this project in Team KB.</p>}
             {p.can_upload ? (
               <div className="mt-3 grid grid-cols-2 gap-2">
                 <Button variant="primary" busy={uploading > 0} onClick={() => file.current?.click()}><Upload className="size-4" /> Upload files</Button>
@@ -445,7 +447,8 @@ function SettingsPanel({ base, p, onClose, onSaved }: { base: string; p: Full; o
   );
 }
 
-/** The answer text with **bold**, line breaks and its [n] citations as buttons. */
+/* Moved to ../answer.tsx (shared with Team KB):
+/** The answer text with **bold**, line breaks and its [n] citations as buttons. *\/
 function Answer({ text, cites, onCite }: { text: string; cites: Cite[]; onCite: (c: Cite) => void }) {
   const by = new Map(cites.map((c) => [c.n, c]));
   return (
@@ -465,6 +468,7 @@ function Answer({ text, cites, onCite }: { text: string; cites: Cite[]; onCite: 
     </div>
   );
 }
+*/
 
 function SourceView({ base, id, snippet, canEdit, onClose, onSaved, onGone, onDirty }: { base: string; id: number | null; snippet?: string; canEdit: (s: Source) => boolean; onClose: () => void; onSaved: (s: Source) => void; onGone: () => void; onDirty: (dirty: boolean) => void }) {
   const toast = useToast();
