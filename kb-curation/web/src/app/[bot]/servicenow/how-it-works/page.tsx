@@ -83,7 +83,7 @@ export default function SnHowItWorksPage() {
       stat: d.last_import ? [d.total, `articles, pulled ${day(d.last_import)}`] : ["—", "not imported yet"] },
     { t: "Link web pages", you: true, who: "You", see: ["See them in Web pages", "/servicenow/web-pages"],
       d: "Each category is linked to the TTU web pages its articles are based on.", stat: [d.pages.total, "pages watched"] },
-    { t: "Scheduled check", who: "Automatic", d: "Every page is read again at 12 pm and 3 pm (Lubbock time), or when you press Check now, and compared with the last time. Web pages shows when each was last pulled.",
+    { t: "Scheduled check", who: "Automatic", d: "Every page is read again every hour, on the hour, or when you press Check now, and compared with the last time. Web pages shows when each was last pulled.",
       after: <p className="ml-11 rounded-lg border border-orange-200 bg-orange-50 px-3 py-1.5 text-xs text-orange-700">If a page can&apos;t be read, it shows in To do → Needs attention{d.pages.error ? ` (${d.pages.error} now)` : ""}</p> },
     { t: "AI suggests a change", who: "Automatic",
       d: <>When a page changed, the AI reads what changed and suggests one of:
@@ -101,13 +101,13 @@ export default function SnHowItWorksPage() {
       stat: cb?.version ? [`v${cb.version.number}`, `${cb.entries} entries`] : ["—", "none yet"],
       d: <>Saves the approved chatbot knowledge base as a numbered version. Nothing approved reaches the chatbot before this{cb?.unpublished ? <> ({cb.unpublished} approved and not published yet)</> : null}.</> },
     { t: "Live chatbot answers", who: "Automatic", stat: cb ? [cb.source.feed_on ? "On" : "Off", "the switch"] : undefined,
-      d: <>With the switch <b>Chatbot uses KB Curation</b> on (Chatbot → Publish), the live chatbot reads the latest published version at its next check, within about 30 minutes. With it off, the chatbot answers from its own Word document.</> },
+      d: <>With the switch <b>Chatbot uses KB Curation</b> on (Chatbot → Publish), the live chatbot reads the latest published version at its next check (every minute), within a few minutes. With it off, the chatbot answers from its own Word document.</> },
   ] : [];
   // a chatbot that reads the release itself: no chatbot KB steps, and the release is what it answers from
   const steps: Step[] = all.filter((s) => !cb?.direct || (s.t !== "Chatbot review" && s.t !== "Publish the chatbot KB"))
     .map((s): Step => !cb?.direct ? s
       : s.t === "Release" ? { ...s, d: <>Saves a numbered version of the whole knowledge base, every article labeled with its state and flags. <b>This is what the chatbot answers from</b>: this chatbot has no separate chatbot KB, so a published article reaches it with the next release.</> }
-      : s.t === "Live chatbot answers" ? { ...s, d: <>With the switch <b>Chatbot uses this knowledge base</b> on (Release), the live chatbot reads the latest release at its next check, within about 30 minutes: every published article that isn&apos;t Internal only ({cb.entries.toLocaleString()} now). With it off, the chatbot keeps what it has.</> }
+      : s.t === "Live chatbot answers" ? { ...s, d: <>With the switch <b>Chatbot uses this knowledge base</b> on (Release), the live chatbot reads the latest release at its next check (every minute), within a few minutes: every published article that isn&apos;t Internal only ({cb.entries.toLocaleString()} now). With it off, the chatbot keeps what it has.</> }
       : s);
   const tabs: { value: "big" | "life" | "chatbot"; label: string }[] = [{ value: "big", label: "The big picture" }, { value: "life", label: "An article's life" }, ...(cb?.direct ? [] : [{ value: "chatbot" as const, label: "The chatbot KB" }])];
 
@@ -193,7 +193,7 @@ export default function SnHowItWorksPage() {
             ["Editing an entry yourself", <>View on one page shows the whole chatbot KB as one document. Edit any entry in place. Your own edit needs no review; it goes out with the next version you publish.</>, ["View on one page", "/chatbot/all"]],
             ["The chatbot's Word document", <>While the chatbot&apos;s Word document is still being edited, KB Curation checks it on a schedule. Changes made there are brought straight in and published as a new version, without review.</>, null],
             ["Versions", <>Publish saves the approved chatbot KB as a numbered version. Every version can be downloaded, including the exact Word file the live chatbot is given.</>, ["Open Publish", "/chatbot/publish"]],
-            ["The switch", <>&quot;Chatbot uses KB Curation&quot; is on Chatbot → Publish, for admins. On: the live chatbot reads the latest published version at its next check, within about 30 minutes. Off: it answers from its own Word document.{cb ? <> It is <b>{cb.source.feed_on ? "on" : "off"}</b> now.</> : null}</>, ["Open Publish", "/chatbot/publish"]],
+            ["The switch", <>&quot;Chatbot uses KB Curation&quot; is on Chatbot → Publish, for admins. On: the live chatbot reads the latest published version at its next check (every minute), within a few minutes. Off: it answers from its own Word document.{cb ? <> It is <b>{cb.source.feed_on ? "on" : "off"}</b> now.</> : null}</>, ["Open Publish", "/chatbot/publish"]],
           ] as [string, ReactNode, [string, string] | null][]).map(([t, body, see]) => (
             <Card key={t} className="p-4 text-[13px] leading-relaxed">
               <p className="mb-1.5 text-sm font-semibold">{t}</p>

@@ -423,12 +423,11 @@ def test_removing_one_category_keeps_the_page_history(env, api_client, monkeypat
 
 
 def test_next_slot():
-    utc = lambda *a: datetime(*a, tzinfo=timezone.utc)
-    assert sn.next_slot(utc(2026, 12, 3, 15, 0)) == utc(2026, 12, 3, 18, 0)    # 9:00 CST -> 12:00 CST
-    assert sn.next_slot(utc(2026, 12, 3, 18, 0)) == utc(2026, 12, 3, 21, 0)    # at noon -> 15:00, never the same slot
-    assert sn.next_slot(utc(2026, 12, 3, 19, 0)) == utc(2026, 12, 3, 21, 0)    # 13:00 -> 15:00
-    assert sn.next_slot(utc(2026, 12, 3, 22, 0)) == utc(2026, 12, 4, 18, 0)    # 16:00 -> next day noon
-    assert sn.next_slot(utc(2026, 7, 1, 15, 0)) == utc(2026, 7, 1, 17, 0)      # summer: 10:00 CDT -> 12:00 CDT
+    utc = lambda *a: datetime(*a, tzinfo=timezone.utc)                       # noqa: E731
+    assert sn.next_slot(utc(2026, 12, 3, 15, 0)) == utc(2026, 12, 3, 16, 0)    # on the hour -> the next hour, never the same slot
+    assert sn.next_slot(utc(2026, 12, 3, 15, 1)) == utc(2026, 12, 3, 16, 0)    # 9:01 CST -> 10:00 CST
+    assert sn.next_slot(utc(2026, 12, 4, 5, 30)) == utc(2026, 12, 4, 6, 0)     # 23:30 CST -> midnight, the next day
+    assert sn.next_slot(utc(2026, 7, 1, 15, 20)) == utc(2026, 7, 1, 16, 0)     # summer: 10:20 CDT -> 11:00 CDT
 
 
 @needs_db
