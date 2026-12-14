@@ -63,6 +63,19 @@ def kb_key_for(agent: str) -> str | None:
 
 # ── pull from AgentScope ───────────────────────────────────────────────────────
 
+# A phone caller's "No, thank you." or "Yes, please." can be flagged (the agent's reply was judged), but it says nothing
+# about what the KB lacks. Only these words: no question left once they're gone → not a Signal item.
+CHATTER = set("""yes yeah yep yup ya no nope nah ok okay okey sure please thanks thank thankyou you that thats that's it
+is all im i'm i am good fine great perfect alright right both bye goodbye have a an nice great day so much very
+appreciate it for now um uh hmm mm oh hi hello hey there flag test testing done nothing else just wait sorry
+still here looking checking hold on one minute second moment""".split())
+
+
+def is_chatter(question: str) -> bool:
+    words = re.findall(r"[a-z']+", (question or "").lower())
+    return not [w for w in words if w.strip("'") not in CHATTER]
+
+
 def _parse_ts(value) -> datetime | None:
     if not value:
         return None
@@ -100,8 +113,8 @@ def pull(db: Session, feed: list[dict] | None = None) -> dict:
     added = updated = 0
     for f in feed:
         ext = str(f.get("id") or "")
-        if not ext or not (f.get("question") or "").strip():
-            continue
+        if not ext or not (f.get("question") or "").strip() or is_chatter(f.get("question") or ""):
+            continue                       # left out, so an item already here for it is removed below
         values = dict(trace_id=str(f.get("trace_id") or "")[:160], source=str(f.get("source") or "")[:20],
                       agent=str(f.get("agent") or "")[:120], chatbot_id=bots.get(kb_key_for(f.get("agent") or "")),
                       asked_at=_parse_ts(f.get("asked_at")), question=f.get("question") or "", answer=f.get("answer") or "",
@@ -208,7 +221,10 @@ def name_topics(db: Session, limit: int = 60) -> int:
     """Let the AI title the topics whose questions changed since they were last named (one call per 20 topics)."""
     if not ai.enabled():
         return 0
-    todo = list(db.scalars(select(SignalTopic).where(SignalTopic.named.is_(False)).limit(limit)))
+    # biggest first; a topic of one question keeps that question as its title
+    size = (select(SignalItem.topic_id, func.count(SignalItem.id).label("n")).group_by(SignalItem.topic_id).subquery())
+    todo = list(db.scalars(select(SignalTopic).join(size, size.c.topic_id == SignalTopic.id)
+                           .where(SignalTopic.named.is_(False), size.c.n >= 2).order_by(size.c.n.desc()).limit(limit)))
     done = 0
     for i in range(0, len(todo), 20):
         batch = todo[i:i + 20]
@@ -231,6 +247,27 @@ def name_topics(db: Session, limit: int = 60) -> int:
                 done += 1
     db.commit()
     return done
+
+
+def regroup(db: Session) -> dict:
+    """Group the open topics again, e.g. after SIGNAL_SIMILARITY changed. Filed and dismissed topics, and questions a
+    person moved (pinned), stay as they are. Run: python -c "from app import signal_api as s; s.regroup_now()"."""
+    open_ids = set(db.scalars(select(SignalTopic.id).where(SignalTopic.status == "open")))
+    loose = 0
+    for it in db.scalars(select(SignalItem).where(SignalItem.topic_id.in_(open_ids), SignalItem.pinned.is_(False))):
+        it.topic_id = None
+        loose += 1
+    db.flush()
+    keep = set(db.scalars(select(SignalItem.topic_id).where(SignalItem.topic_id.in_(open_ids)).distinct()))
+    for t in db.scalars(select(SignalTopic).where(SignalTopic.id.in_(open_ids - keep))):
+        db.delete(t)
+    db.commit()
+    return {"regrouped": loose, "clustered": cluster(db), "topics": db.scalar(select(func.count(SignalTopic.id)))}
+
+
+def regroup_now() -> dict:
+    with SessionLocal() as db:
+        return regroup(db)
 
 
 def refresh(db: Session) -> dict:
