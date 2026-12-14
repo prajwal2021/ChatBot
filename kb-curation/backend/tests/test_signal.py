@@ -71,7 +71,7 @@ def test_pull_groups_questions_by_kb_and_meaning(sig):
     signal_api.name_topics(s)
 
     k = c.get("/api/signal/topics", params={"kb": "k12"}).json()["topics"]
-    assert sorted((t["title"], t["count"]) for t in k) == [("Parent portal account setup", 1), ("SAT and ACT testing dates", 2)]
+    assert sorted((t["title"], t["count"]) for t in k) == [("How do I make a parent portal account?", 1), ("SAT and ACT testing dates", 2)]
     sat = next(t for t in k if t["count"] == 2)
     assert sat["channels"] == {"Chat": 1, "Phone (ElevenLabs)": 1} and sat["gap"] == 2
     # the same question on another KB is another topic; an agent with no KB here goes to "other", admins only
@@ -143,3 +143,36 @@ def test_kb_for_agent():
     from app.signal_api import kb_key_for
     assert [kb_key_for(a) for a in ("k12", "TTU K-12", "Ava - TTU Online", "lms", "TTU Graduate", "CLA")] == \
         ["k12", "k12", "ttu-online", "lms", None, None]
+
+
+def test_chatter_is_not_a_signal_item(sig):
+    _, s, signal_api, *_ = sig
+    from app.signal_models import SignalItem
+    for q in ("No, thank you.", "Yes, please.", "FLAG", "Okay, bye!", "That's all, thanks so much. Have a great day.", "Yes, still here. Still checking."):
+        assert signal_api.is_chatter(q), q
+    for q in ("Enrollment.", "What is the SAT testing schedule?", "Both of 'em need a portal"):
+        assert not signal_api.is_chatter(q), q
+    signal_api.pull(s, _feed(("TTU K-12", "No, thank you.", "intent_mismatch"), ("k12", "When is the SAT?", "kb_gap")))
+    assert [i.question for i in s.query(SignalItem)] == ["When is the SAT?"]
+
+
+def test_regroup_and_naming_order(sig):
+    _, s, signal_api, *_ = sig
+    from app.signal_models import SignalItem, SignalTopic
+    signal_api.pull(s, _feed(("k12", "When is the SAT?", "kb_gap"), ("k12", "ACT testing dates?", "kb_gap"),
+                             ("k12", "SAT schedule", "kb_gap"), ("k12", "parent portal login", "kb_gap")))
+    signal_api.cluster(s)
+    # every question its own topic, as a too-strict similarity would leave them
+    for i in s.query(SignalItem):
+        t = SignalTopic(chatbot_id=i.chatbot_id, title=i.question, status="open", centroid=i.embedding)
+        s.add(t)
+        s.flush()
+        i.topic_id = t.id
+    s.query(SignalTopic).filter(~SignalTopic.id.in_(s.query(SignalItem.topic_id))).delete(synchronize_session=False)
+    s.commit()
+    assert s.query(SignalTopic).count() == 4
+    got = signal_api.regroup(s)
+    assert got["regrouped"] == 4 and got["topics"] == 2
+    signal_api.name_topics(s)
+    titles = {t.title: t.named for t in s.query(SignalTopic)}
+    assert titles == {"SAT and ACT testing dates": True, "parent portal login": False}   # one question: not sent to the AI

@@ -36,7 +36,7 @@ CHATBOT_API_URL = os.getenv("CHATBOT_API_URL", "").strip().rstrip("/")
 AGENTSCOPE_API_URL = os.getenv("AGENTSCOPE_API_URL", "").strip().rstrip("/")     # e.g. https://host/agentscope-api
 AGENTSCOPE_SERVICE_TOKEN = os.getenv("AGENTSCOPE_SERVICE_TOKEN", "").strip()
 SIGNAL_EVERY_MINUTES = int(os.getenv("SIGNAL_EVERY_MINUTES", "60"))               # 0 = only when asked
-SIGNAL_SIMILARITY = float(os.getenv("SIGNAL_SIMILARITY", "0.78"))                 # how alike a question must be to join a topic
+SIGNAL_SIMILARITY = float(os.getenv("SIGNAL_SIMILARITY", "0.65"))                 # how alike a question must be to join a topic
 
 
 def kb_doc_url(bot_key: str) -> str:
