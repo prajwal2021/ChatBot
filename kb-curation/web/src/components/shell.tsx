@@ -1,5 +1,5 @@
 "use client";
-import { BookOpenCheck, ChartColumn, Check, ChevronDown, ChevronsUpDown, GitCompareArrows, Globe, History, Info, Link2, ListChecks, LogOut, Plus, Rocket, Settings, UserRound, Users, Bot as BotIcon, ExternalLink, LayoutDashboard, LayoutGrid, LifeBuoy, Lock, MessagesSquare, Orbit, Radar, Waypoints } from "lucide-react";
+import { BookOpenCheck, ChartColumn, Check, ChevronDown, ChevronsUpDown, GitCompareArrows, Globe, History, Info, Link2, ListChecks, LogOut, Plus, Rocket, Settings, UserRound, Users, Bot as BotIcon, ExternalLink, LayoutDashboard, LayoutGrid, LifeBuoy, Lock, MessagesSquare, Orbit, Radar, ShieldCheck, Waypoints } from "lucide-react";
 import Link from "next/link";
 import { useParams, usePathname, useRouter } from "next/navigation";
 import { useEffect, useRef, useState, type ReactNode } from "react";
@@ -48,6 +48,7 @@ const NAV: { group?: string; items: { href: string; label: string; icon: typeof 
     { href: "/chatbot", label: "Chatbot KB", icon: BotIcon, exact: true },
     { href: "/chatbot/review", label: "Review", icon: ListChecks, badge: "cb" },
     { href: "/chatbot/links", label: "Categories and links", icon: Link2 },
+    { href: "/chatbot/checks", label: "Release check", icon: ShieldCheck },
     { href: "/chatbot/publish", label: "Publish", icon: Rocket, badge: "pub" },
   ] },
 ];

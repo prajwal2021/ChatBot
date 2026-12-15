@@ -374,11 +374,20 @@ def draft(bot: Chatbot = Depends(get_bot), db: Session = Depends(get_db)):
 
 class PublishIn(BaseModel):
     note: str = ""
+    override: str = ""      # an admin's reason to publish although the release check didn't pass
 
 
 @router.post("/api/chatbots/{key}/chatbot/publish")
-def do_publish(b: PublishIn, bot: Chatbot = Depends(admin_bot), who: str = Depends(actor), db: Session = Depends(get_db)):
-    return version_dict(guard(cb.publish_version, db, bot, b.note, who))
+def do_publish(b: PublishIn, bot: Chatbot = Depends(admin_bot), user: User = Depends(current_user), who: str = Depends(actor),
+               db: Session = Depends(get_db)):
+    from . import gate
+    reason = gate.check_publish(db, bot, user, b.override)      # 409 while the release check blocks it
+    v = guard(cb.publish_version, db, bot, b.note, who)
+    if reason:
+        cb.record(db, bot.id, "published_unchecked", who, f"Published chatbot KB version {v.number} without passing the release check: {reason}",
+                  version=v.number, reason=reason)
+        db.commit()
+    return version_dict(v)
 
 
 @router.get("/api/chatbots/{key}/chatbot/versions")

@@ -36,7 +36,7 @@ class AIError(Exception):
 # give each part its own provider and models (ai_routing, app "kb-curation", projects keyed by these names).
 AREAS = {"categorize": "Categorize sections", "personal": "Personal KB", "scope": "Scope check", "sn_ai": "ServiceNow",
          "sn_api": "ServiceNow", "verify": "Verify articles", "pipeline": "Article pipeline", "docgen": "Documents",
-         "review": "Review", "main": "API", "assistant": "Personal KB"}
+         "review": "Review", "main": "API", "assistant": "Personal KB", "gate": "Release check"}
 
 
 def _caller() -> tuple[str, str]:
