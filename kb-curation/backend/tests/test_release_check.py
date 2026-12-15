@@ -255,3 +255,22 @@ def test_an_answer_refused_for_load_is_asked_again(kb, gate, env, monkeypatch): 
     (live,) = g.start(s, bot, "Admin", background=False)
     s.expire_all()
     assert live.results[0]["error"] is None and live.passed == 1 and n["i"] == 2
+
+
+def test_unstable_on_both_is_not_worse(gate, monkeypatch):
+    from app import ai
+    g, _ = gate
+    from app.gate_models import GateRun
+    base = GateRun(status="done", results=[{"qid": 1, "pass": True}, {"qid": 2, "pass": True}])
+    results = [{"qid": i, "question": q, "expect": "answer", "reference": "r", "answer": "bad", "pass": False, "reason": "x"}
+               for i, q in ((1, "long list"), (2, "fee"))]
+    monkeypatch.setattr(ai, "ask_json", lambda system, user, **k: {"results": [
+        {"id": int(i), "pass": False, "reason": "no"} for i in __import__("re").findall(r"id: (\d+)", user)]})
+    asked_live = []
+    out = g.second_look(results, base, lambda q: {**q, "answer": "bad again"},
+                        lambda q: (asked_live.append(q["qid"]) or {**q, "answer": "live bad" if q["qid"] == 1 else "live good"}))
+    # the judge stand-in fails every answer: both live re-asks fail, so both are unstable rather than worse
+    assert asked_live == [1, 2]
+    run = GateRun(status="done", results=out, baseline_id=None)
+    g._tally(run, base)
+    assert run.regressions == 0 and all(x.get("varies_on_both") for x in run.results)

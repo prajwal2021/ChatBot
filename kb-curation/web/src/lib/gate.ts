@@ -5,6 +5,7 @@ export type GateResult = {
   was?: boolean | null;      // on the baseline (the live version): passed, failed, or not asked
   accepted?: string;          // who accepted this answer as the new reference
   varies?: boolean;           // failed, passed when asked again: answers to it vary
+  varies_on_both?: boolean;   // failed twice here, and the live version failed when asked again too: unstable, not worse
   first_answer?: string;      // the first (failing) answer, when it was asked again
 };
 export type GateRun = {
