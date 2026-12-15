@@ -635,3 +635,4 @@ from . import work_models  # noqa: E402,F401
 from . import signal_models  # noqa: E402,F401  (Signal: gaps from AgentScope, by topic)
 from . import gate_models  # noqa: E402,F401  (release check: test questions and checks per chatbot)
 from . import notice_models  # noqa: E402,F401  (the bell: what each person should know about)
+from . import voice_models  # noqa: E402,F401  (the ElevenLabs voice agent tied to a knowledge base)

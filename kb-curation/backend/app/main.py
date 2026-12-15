@@ -16,7 +16,7 @@ from pydantic import BaseModel
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.orm import Session
 
-from . import ai, assistant, categorize, cb_api, chat_test, support, chatbot_kb, docgen, gdocs, pipeline, publish, review, scope, servicenow, sn_api, personal, team, orbit_api, orbit_connect, work_api, signal_api, gate, signal_loop, notices, everything
+from . import ai, assistant, categorize, cb_api, chat_test, support, chatbot_kb, docgen, gdocs, pipeline, publish, review, scope, servicenow, sn_api, personal, team, orbit_api, orbit_connect, work_api, signal_api, gate, signal_loop, notices, everything, voice
 from .config import DATA_DIR, EXTRA_ORIGINS, WEB_ORIGIN
 from .crawler import canon
 from .db import Base, SessionLocal, engine, get_db
@@ -122,6 +122,7 @@ async def lifespan(_: FastAPI):
     servicenow.start_background()
     chatbot_kb.start_background()   # watches the chatbot's Word document, when a link is configured
     personal.start_background()     # indexes Personal KB sources, and picks up any a restart interrupted
+    voice.start_background()        # sends new versions to ElevenLabs agents that asked for each one, when a key is set
     signal_api.start_background()   # pulls AgentScope's gaps every hour, when it is set up
     gate.recover()                  # release checks cut off by a restart are marked failed
     yield
@@ -158,6 +159,7 @@ app.include_router(cb_api.router)   # Chatbot KB: the chatbot's own knowledge ba
 app.include_router(chat_test.router)  # "Try it in the chatbot": ask the live chatbot from an article page
 app.include_router(support.public)    # the public support site: no sign-in
 app.include_router(support.router)    # the SMEs' Feedback inbox for it
+app.include_router(voice.router)         # the published version sent to an ElevenLabs voice agent
 app.include_router(everything.router)    # one search over articles, Signal, visitors and Worklog
 app.include_router(notices.router)       # the bell: notices for the signed-in person
 app.include_router(signal_loop.router)   # Signal's loop: topic → article draft → asked again after publish
