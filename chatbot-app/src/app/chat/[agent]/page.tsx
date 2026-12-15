@@ -271,6 +271,7 @@ export default function AgentChatPage() {
             message: text,
             session_id: currentId,
             history: historyMessages,
+            offer_person: canHandoff,   // the backend ends the stream with OFFER_MARKER when a person should be offered
           }),
         });
 
@@ -282,16 +283,18 @@ export default function AgentChatPage() {
         const decoder = new TextDecoder();
         let accumulated = "";
         const IMAGES_MARKER = "\n__IMAGES__:";
+        const OFFER_MARKER = "\n__OFFER_PERSON__";
 
         while (streamingRef.current) {
           const { done, value } = await reader.read();
           if (done) break;
           accumulated += decoder.decode(value, { stream: true });
 
-          // Hide the images marker from the displayed text while streaming
-          const displayText = accumulated.includes(IMAGES_MARKER)
-            ? accumulated.split(IMAGES_MARKER)[0].trim()
-            : accumulated;
+          // Hide the images and offer markers from the displayed text while streaming
+          const shown = accumulated.split(OFFER_MARKER)[0];
+          const displayText = shown.includes(IMAGES_MARKER)
+            ? shown.split(IMAGES_MARKER)[0].trim()
+            : shown;
 
           setConversations((prev) =>
             prev.map((c) =>
@@ -309,11 +312,13 @@ export default function AgentChatPage() {
           );
         }
 
-        // Parse final accumulated text for images marker
-        let finalContent = accumulated;
+        // Parse final accumulated text for the offer and images markers
+        const offerPerson = accumulated.includes(OFFER_MARKER);
+        const withoutOffer = accumulated.split(OFFER_MARKER).join("");
+        let finalContent = withoutOffer;
         let imageIds: string[] = [];
-        if (accumulated.includes(IMAGES_MARKER)) {
-          const [textPart, imgPart] = accumulated.split(IMAGES_MARKER);
+        if (withoutOffer.includes(IMAGES_MARKER)) {
+          const [textPart, imgPart] = withoutOffer.split(IMAGES_MARKER);
           finalContent = textPart.trim();
           imageIds = imgPart.trim().split(",").filter(Boolean);
         }
@@ -325,7 +330,7 @@ export default function AgentChatPage() {
                   ...c,
                   messages: c.messages.map((m) =>
                     m.id === assistantMsgId
-                      ? { ...m, content: finalContent, imageIds, isStreaming: false, logId, logDate }
+                      ? { ...m, content: finalContent, imageIds, isStreaming: false, logId, logDate, offerPerson }
                       : m
                   ),
                 }
@@ -357,7 +362,7 @@ export default function AgentChatPage() {
         streamingRef.current = false;
       }
     },
-    [agentId, activeId, activeConversation, isStreaming]
+    [agentId, activeId, activeConversation, isStreaming, canHandoff]
   );
 
   const handleStop = useCallback(() => {

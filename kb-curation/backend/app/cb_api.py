@@ -14,7 +14,7 @@ from .cb_docx import DocError
 from .config import CHATBOT_FEED_TOKEN, SUPPORT_SITE_URL
 from .db import get_db
 from .diffing import word_diff
-from .models import Activity, CbCategory, CbEntry, CbEntryEvent, CbSource, CbVersion, Chatbot, SnArticle, SnCategory, User
+from .models import Activity, CbCategory, CbEntry, CbEntryEvent, CbSource, CbVersion, Chatbot, SnArticle, SnCategory, SpFeedback, User
 from .users import actor, allowed_cats, current_user
 
 router = APIRouter(dependencies=[Depends(current_user)])
@@ -525,6 +525,15 @@ class HandoffIn(BaseModel):
     visitor: str = Field(default="", max_length=64)
 
 
+# Numbers that identify a person: a TTU R-number, a Social Security number, a 9-digit id. Visitors are asked not to
+# send them; the ones they send anyway are masked before anything is stored.
+_IDS = re.compile(r"\b[Rr]\d{8}\b|\b\d{3}-\d{2}-\d{4}\b|\b\d{9}\b")
+
+
+def mask_ids(text: str) -> str:
+    return _IDS.sub("[number removed]", text or "")
+
+
 @feed.post("/api/chatbot-feed/{key}/handoff", dependencies=[Depends(feed_auth)])
 def feed_handoff(key: str, b: HandoffIn, db: Session = Depends(get_db)):
     """A chatbot visitor asks for a person: the question and the conversation land in the SMEs' inbox as a request,
@@ -535,18 +544,23 @@ def feed_handoff(key: str, b: HandoffIn, db: Session = Depends(get_db)):
     if not bot:
         raise HTTPException(404, "Chatbot not found")
     email = support._email(b.email) if b.email.strip() else ""
+    log_id = b.log_id.strip()[:64]
+    if log_id:                                              # one case per answer: a second click gets the same one
+        same = db.scalar(select(SpFeedback).where(SpFeedback.chatbot_id == bot.id, SpFeedback.log_id == log_id).limit(1))
+        if same:
+            url = f"{SUPPORT_SITE_URL}/support/{bot.key}/request/{same.token}" if SUPPORT_SITE_URL and bot.support_on else None
+            return {"ref": same.ref, "url": url}
     a = db.get(SnArticle, b.article_id) if b.article_id else None
-    lines = [support._clean(b.question)]
+    clean = lambda t: mask_ids(support._clean(t))   # noqa: E731
+    lines = [clean(b.question)]
     if b.note.strip():
-        lines += ["", "What they added:", support._clean(b.note)]
+        lines += ["", "What they added:", clean(b.note)]
     if b.conversation:
         lines += ["", "The conversation with the chatbot:"]
-        lines += [f"{'Visitor' if t.role == 'user' else 'Chatbot'}: {support._clean(t.content)[:1500]}" for t in b.conversation[-12:]]
-    if b.log_id:
-        lines += ["", f"Chatbot log id: {b.log_id}"]
+        lines += [f"{'Visitor' if t.role == 'user' else 'Chatbot'}: {clean(t.content)[:1500]}" for t in b.conversation[-12:]]
     f = support._new(db, bot, "request", b.visitor or "chatbot", article_id=a.id if a and a.chatbot_id == bot.id else None,
                      name=support._clean(b.name)[:80] or "Chatbot visitor", email=email, topic="From the chatbot",
-                     subject=support._clean(b.question)[:200], body="\n".join(lines)[:6000])
+                     subject=clean(b.question)[:200], body="\n".join(lines)[:6000], log_id=log_id)
     db.commit()
     url = f"{SUPPORT_SITE_URL}/support/{bot.key}/request/{f.token}" if SUPPORT_SITE_URL and bot.support_on else None
     return {"ref": f.ref, "url": url}

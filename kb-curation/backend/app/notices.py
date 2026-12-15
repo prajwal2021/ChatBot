@@ -53,8 +53,11 @@ def kb_people(db: Session, bot_id: int) -> set[int]:
 
 
 def for_article(db: Session, a: SnArticle | None, bot_id: int) -> set[int]:
-    """Who hears about something on this article: its owner, else the people of its knowledge base."""
-    return {a.owner_id} if a is not None and a.owner_id else kb_people(db, bot_id)
+    """Who hears about something on this article: its owner, else the people of its knowledge base, else (a KB nobody
+    looks after yet) the admins, so a visitor's question never lands where no one is told."""
+    if a is not None and a.owner_id:
+        return {a.owner_id}
+    return kb_people(db, bot_id) or {u.id for u in db.scalars(select(User).where(User.is_admin.is_(True)))}
 
 
 def _due(db: Session, user: User) -> None:

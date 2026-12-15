@@ -159,6 +159,12 @@ function ItemDrawer({ bot, id, onClose, onChange }: { bot: string; id: number; o
           {d.email && <p className="flex items-center gap-1.5"><Mail className="size-3.5 text-muted" /><a href={`mailto:${d.email}?subject=${encodeURIComponent(`Re: ${d.subject || d.ref}`)}`} className="text-brand hover:underline">{d.email}</a></p>}
           {d.phone && <p className="flex items-center gap-1.5"><Phone className="size-3.5 text-muted" /><a href={`tel:${d.phone}`} className="hover:underline">{d.phone}</a></p>}
           {d.kind === "request" && d.topic && <p><span className="text-muted">Topic</span> {d.topic}</p>}
+          {d.topic === "From the chatbot" && (
+            <p className="rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-900">
+              From the chatbot: the visitor isn&apos;t signed in or verified. Don&apos;t share a student&apos;s records, grades or account details in a reply;
+              point them to the office or a signed-in channel instead. ID numbers they typed are already masked.
+            </p>
+          )}
           {d.article && (
             <p className="sm:col-span-2">
               <span className="text-muted">Article</span>{" "}

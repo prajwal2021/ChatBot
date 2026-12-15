@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import contextvars
+import hashlib
 import json
 import os
 import re
@@ -198,8 +199,12 @@ async def _complete(*, model: str, messages: list[dict], max_completion_tokens: 
     return (response.choices[0].message.content if response.choices else "") or ""
 
 
-async def _stream(*, model: str, messages: list[dict], max_completion_tokens: int, temperature: float = 0):
-    """The reply as it is written, piece by piece. The model decides the provider, as in _complete."""
+async def _stream(*, model: str, messages: list[dict], max_completion_tokens: int, temperature: float = 0,
+                  cache_key: str | None = None):
+    """The reply as it is written, piece by piece. The model decides the provider, as in _complete.
+    cache_key (OpenAI): requests that share a long prefix (a whole KB in the system message) and this key go to the
+    same cache, kept for 24 hours instead of a few minutes. A cache miss on a full-KB answer costs 3-4 times as much
+    and takes 2-3 times as long (TTU Online: about 17 s instead of 5 s)."""
     started = time.monotonic()
     if ai_routing.provider_of(model) == "anthropic":
         kwargs, beta = _claude_request(model, messages, max_completion_tokens, False)
@@ -217,9 +222,10 @@ async def _stream(*, model: str, messages: list[dict], max_completion_tokens: in
         return
     usage, final_model = None, model
     try:
-        stream = await _client.chat.completions.create(
-            **_openai_kwargs(model, messages, max_completion_tokens, temperature), stream=True,
-            stream_options={"include_usage": True})
+        kwargs = _openai_kwargs(model, messages, max_completion_tokens, temperature)
+        if cache_key:
+            kwargs["extra_body"] = {"prompt_cache_key": cache_key[:64], "prompt_cache_retention": "24h"}
+        stream = await _client.chat.completions.create(**kwargs, stream=True, stream_options={"include_usage": True})
         async for chunk in stream:
             if getattr(chunk, "usage", None):
                 usage, final_model = chunk.usage, getattr(chunk, "model", None) or model
@@ -1100,6 +1106,9 @@ async def stream_answer(
                     messages=messages,
                     temperature=0.2,
                     max_completion_tokens=2048,
+                    # one cache per agent and KB text: the whole KB is the system message's stable prefix
+                    cache_key=(f"{_current_agent.get() or 'kb'}:{hashlib.md5(system_instr.encode()).hexdigest()[:16]}"
+                               if evidence_in_system else None),
                 )
                 link_guard = _LinkGuard(
                     "\n".join(c.get("text", "") for c in chunks) + "\n" + guardrails
