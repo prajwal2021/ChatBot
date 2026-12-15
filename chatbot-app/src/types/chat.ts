@@ -13,6 +13,8 @@ export interface Message {
   /** UTC date of that log record (from X-Log-Date). */
   logDate?: string;
   feedback?: "up" | "down";
+  /** Reference of the request sent to the team about this answer, and the link to follow it (when there is one). */
+  handoff?: { ref: string; url?: string | null };
 }
 
 export interface Conversation {

@@ -934,6 +934,16 @@ class FeedbackRequest(BaseModel):
     feedback_text: str = Field(default="", max_length=2000)
 
 
+class HandoffRequest(BaseModel):
+    message: str = Field(min_length=3, max_length=2000)       # the question the person wants a human to answer
+    name: str = Field(default="", max_length=80)
+    email: str = Field(default="", max_length=160)
+    note: str = Field(default="", max_length=2000)
+    history: list[HistoryItem] = Field(default_factory=list, max_length=40)
+    log_id: str = Field(default="", max_length=64)
+    article_id: int | None = None
+
+
 _ingest_status: dict = {"state": "idle", "detail": ""}
 
 
@@ -1632,6 +1642,8 @@ def list_agents():
             "kb_next_check_at": _next_kb_check(),
             "kb_poll_minutes": KB_POLL_MINUTES,
             "kb_loading": k in _kb_loading,
+            # the chat page offers "Send this to the team" when a question can be passed to KB Curation's SME inbox
+            "handoff": bool(KB_CURATION_URL and KB_CURATION_FEED_TOKEN),
         }
         for k, v in AGENTS.items()
     ]
@@ -1786,6 +1798,46 @@ async def release_check_answer(agent_name: str, req: ReleaseCheckIn, x_feed_toke
     return {"answer": answer, "failed": failed, "answered": (ev or {}).get("answered"),
             "flags": (ev or {}).get("triggered_flags") or [], "model": full_kb_context_model(),
             "ms": int((time.monotonic() - started) * 1000)}
+
+
+# ── Handoff to a person ────────────────────────────────────────────────────────
+
+def _send_handoff(agent_id: str, payload: dict) -> tuple[int, dict]:
+    import requests
+    r = requests.post(f"{KB_CURATION_URL}/api/chatbot-feed/{agent_id}/handoff", json=payload, timeout=30,
+                      headers={"X-Feed-Token": KB_CURATION_FEED_TOKEN}, verify=KB_CURATION_VERIFY_TLS)
+    try:
+        return r.status_code, r.json()
+    except ValueError:
+        return r.status_code, {}
+
+
+@app.post("/handoff/{agent_name}")
+async def handoff(agent_name: str, req: HandoffRequest, request: Request):
+    """The chatbot could not help: pass the question and the conversation to the team. It lands in KB Curation's SME
+    inbox for this knowledge base; the person gets a reference (and a link to follow it, where the support site is on)."""
+    agent_name = canonical_agent_id(agent_name)
+    if agent_name not in AGENTS:
+        raise HTTPException(status_code=404, detail="Agent not found")
+    if not (KB_CURATION_URL and KB_CURATION_FEED_TOKEN):
+        raise HTTPException(status_code=503, detail="Sending a question to the team isn't set up here.")
+    visitor = hashlib.sha256(_client_ip(request).encode()).hexdigest()
+    if is_rate_limited(f"handoff:{visitor}"):
+        raise HTTPException(status_code=429, detail="Too many requests. Please wait before trying again.")
+    payload = {"question": req.message, "name": req.name, "email": req.email, "note": req.note, "log_id": req.log_id,
+               "article_id": req.article_id, "visitor": visitor[:32],
+               "conversation": [{"role": h.role, "content": h.content[:8000]} for h in req.history if h.role in ("user", "assistant")]}
+    try:
+        status, data = await asyncio.to_thread(_send_handoff, agent_name, payload)
+    except Exception as e:
+        logger.error(f"Handoff [{agent_name}]: KB Curation could not be reached ({e})")
+        raise HTTPException(status_code=502, detail="The team's inbox can't be reached right now. Please try again in a few minutes.")
+    if status == 400:
+        raise HTTPException(status_code=400, detail=data.get("detail") or "Please check what you entered.")
+    if status >= 400:
+        logger.error(f"Handoff [{agent_name}]: KB Curation answered {status}")
+        raise HTTPException(status_code=502, detail="The team's inbox can't be reached right now. Please try again in a few minutes.")
+    return {"ref": data.get("ref"), "url": data.get("url")}
 
 
 # ── Chat ───────────────────────────────────────────────────────────────────────
