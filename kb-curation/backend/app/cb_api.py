@@ -5,13 +5,13 @@ import re
 import secrets
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, defer
 
 from . import chatbot_kb as cb, docgen, servicenow as sn
 from .cb_docx import DocError
-from .config import CHATBOT_FEED_TOKEN
+from .config import CHATBOT_FEED_TOKEN, SUPPORT_SITE_URL
 from .db import get_db
 from .diffing import word_diff
 from .models import Activity, CbCategory, CbEntry, CbEntryEvent, CbSource, CbVersion, Chatbot, SnArticle, SnCategory, User
@@ -497,3 +497,56 @@ def feed_document(key: str, db: Session = Depends(get_db)):
         raise HTTPException(409, "The switch is off for this chatbot.")
     return Response(cb.direct_document(v) if bot.direct_feed else cb.chatbot_document(v), media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
                     headers={"X-KB-Version": str(v.number)})
+
+
+@feed.get("/api/chatbot-feed/{key}/sections", dependencies=[Depends(feed_auth)])
+def feed_sections(key: str, db: Session = Depends(get_db)):
+    """Which article each block of the fed document came from, so the chatbot's logs and traces can name the article
+    behind an answer. One row per block, keyed by the block's opening line as it stands in the document."""
+    bot, v, src = _feed_state(db, key)
+    if not (src and src.feed_on and v):
+        raise HTTPException(409, "The switch is off for this chatbot.")
+    return {"version": v.number, "sections": cb.feed_sections(db, bot, v)}
+
+
+class HandoffTurn(BaseModel):
+    role: str = Field(pattern="^(user|assistant)$")
+    content: str = Field(max_length=8000)
+
+
+class HandoffIn(BaseModel):
+    question: str = Field(min_length=3, max_length=2000)
+    name: str = Field(default="", max_length=80)
+    email: str = Field(default="", max_length=160)
+    note: str = Field(default="", max_length=2000)
+    conversation: list[HandoffTurn] = Field(default_factory=list, max_length=40)
+    log_id: str = Field(default="", max_length=64)
+    article_id: int | None = None
+    visitor: str = Field(default="", max_length=64)
+
+
+@feed.post("/api/chatbot-feed/{key}/handoff", dependencies=[Depends(feed_auth)])
+def feed_handoff(key: str, b: HandoffIn, db: Session = Depends(get_db)):
+    """A chatbot visitor asks for a person: the question and the conversation land in the SMEs' inbox as a request,
+    next to the ones from the support site. The visitor gets a reference, and a private link to follow it when the
+    support site is on."""
+    from . import support
+    bot = db.scalar(select(Chatbot).where(Chatbot.key == key))
+    if not bot:
+        raise HTTPException(404, "Chatbot not found")
+    email = support._email(b.email) if b.email.strip() else ""
+    a = db.get(SnArticle, b.article_id) if b.article_id else None
+    lines = [support._clean(b.question)]
+    if b.note.strip():
+        lines += ["", "What they added:", support._clean(b.note)]
+    if b.conversation:
+        lines += ["", "The conversation with the chatbot:"]
+        lines += [f"{'Visitor' if t.role == 'user' else 'Chatbot'}: {support._clean(t.content)[:1500]}" for t in b.conversation[-12:]]
+    if b.log_id:
+        lines += ["", f"Chatbot log id: {b.log_id}"]
+    f = support._new(db, bot, "request", b.visitor or "chatbot", article_id=a.id if a and a.chatbot_id == bot.id else None,
+                     name=support._clean(b.name)[:80] or "Chatbot visitor", email=email, topic="From the chatbot",
+                     subject=support._clean(b.question)[:200], body="\n".join(lines)[:6000])
+    db.commit()
+    url = f"{SUPPORT_SITE_URL}/support/{bot.key}/request/{f.token}" if SUPPORT_SITE_URL and bot.support_on else None
+    return {"ref": f.ref, "url": url}

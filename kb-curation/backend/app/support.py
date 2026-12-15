@@ -428,6 +428,12 @@ def _new(db: Session, bot: Chatbot, kind: str, who: str, **f) -> SpFeedback:
     db.add(item)
     db.flush()
     item.ref = f"{re.sub(r'[^A-Z0-9]', '', bot.key.upper())[:6]}-{item.id:05d}"
+    from . import notices                                  # the bell, for the article's owner or the KB's people
+    a = db.get(SnArticle, item.article_id) if item.article_id else None
+    what = {"comment": "commented on", "feedback": "said this didn't help:", "request": "asked for help:"}[kind]
+    notices.send(db, notices.for_article(db, a, bot.id), f"visitor_{kind}",
+                 f"{item.name or 'A visitor'} {what} {(a.title if a and kind != 'request' else item.subject) or bot.name}"[:300],
+                 (item.body or "")[:400], f"/{bot.key}/feedback")
     return item
 
 

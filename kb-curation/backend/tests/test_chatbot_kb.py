@@ -300,6 +300,15 @@ def test_feed_for_the_live_chatbot(kb, env, monkeypatch) -> None:
         back = parse(doc.content)                                                      # the chatbot gets every entry, text unchanged
         assert [e["title"] for e in back] == ["Refund Policy", "Graduate Certificates"]
         assert "No refunds after 30 days." in back[0]["content"]
+        ho = c.post("/api/chatbot-feed/k12/handoff", headers=h, json={"question": "When do refunds end?", "name": "Dana", "log_id": "L1",
+                    "conversation": [{"role": "user", "content": "When do refunds end?"}, {"role": "assistant", "content": "I don't know."}]}).json()
+        assert ho["ref"].startswith("K12-") and ho["url"] is None                      # a request in the SMEs' inbox; no support site here
+        row = next(x for x in c.get("/api/chatbots/k12/feedback").json()["items"] if x["ref"] == ho["ref"])
+        assert row["kind"] == "request" and row["topic"] == "From the chatbot" and "Chatbot: I don't know." in row["body"]
+        assert c.post("/api/chatbot-feed/k12/handoff", json={"question": "x y z"}).status_code == 403
+        secs = c.get("/api/chatbot-feed/k12/sections", headers=h).json()                # which article each block came from
+        assert secs["version"] == 1 and [x["title"] for x in secs["sections"]] == ["Refund Policy", "Graduate Certificates"]
+        assert secs["sections"][0]["opener"].startswith("If asked questions about") and "article_id" in secs["sections"][0]
         # the chatbot reloads when the file's hash changes, so the same version must always be the same bytes
         import zipfile
         from io import BytesIO

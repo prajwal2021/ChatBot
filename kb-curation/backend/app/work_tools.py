@@ -379,7 +379,22 @@ def t_sprint_admin(db, ctx, a):
     return "action is create, start or complete."
 
 
+def t_kb_search(db, ctx, a):
+    from . import everything
+    return everything.as_text(everything.search(db, ctx.user, a["query"], kinds={"articles", "topics", "visitors"}))
+
+
+def t_kb_read(db, ctx, a):
+    from . import everything
+    return everything.read_article(db, ctx.user, a["article"])
+
+
 TOOLS: list[Tool] = [
+    Tool("kb_search", "Search the knowledge bases in KB Curation: articles (the text the chatbots answer from), Signal topics (questions the "
+         "assistants couldn't answer) and visitor comments and requests. Use for 'what does the KB say about …', 'is there an article on …', "
+         "'what are people asking that we can't answer'.", {"query": {"type": "string"}}, ["query"], t_kb_search),
+    Tool("kb_read_article", "Read one knowledge base article in full, by its article id (from kb_search) or KB number (e.g. KB0031445).",
+         {"article": {"type": "string", "description": "Article id or KB number"}}, ["article"], t_kb_read),
     Tool("orbit_my_work", "What am I (or a teammate) working on: open issues assigned to them, and for me also where I left off and what to "
          "start with. Use for 'what am I working on', 'my to-do list', 'what's on Ryan's plate'.", {"person": PERSON}, [], t_my_work),
     Tool("orbit_overview", "All projects you're in (or a teammate's), each with status, where it was left off, next steps, active sprint and open issues.",

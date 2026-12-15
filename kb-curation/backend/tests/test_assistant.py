@@ -106,7 +106,7 @@ def test_assistant_chat(env, monkeypatch, tmp_path) -> None:
         assert "".join(e["delta"] for e in evs if e["type"] == "text") == "Staff get **12 days** [1]. Not real [9]."
         sys0 = seen[0]["system"]
         assert "Handbook" in sys0 and "HR rules" in sys0 and "[source " in sys0 and "Leave policy" in sys0 and "Pat" in sys0
-        assert seen[0]["names"] == ["search_sources", "list_sources", "read_source", "ask_user", "save_note"]
+        assert seen[0]["names"] == ["search_sources", "list_sources", "read_source", "search_platform", "read_article", "ask_user", "save_note"]
         assert "Staff get 12 days" in seen[1]["msgs"][-1]["content"] and "[1] From “Leave policy”" in seen[1]["msgs"][-1]["content"]
         done = next(e for e in evs if e["type"] == "done")
         m = done["message"]

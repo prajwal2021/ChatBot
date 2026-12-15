@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useState, type ReactNode } from "react";
 import { useApi } from "@/lib/api";
 import { useUrlState } from "@/lib/url-state";
-import { KIND_LABEL, type SnInsights, type SnKind } from "@/lib/sn";
+import { HEALTH_LABEL, KIND_LABEL, type SnHealthReport, type SnInsights, type SnKind } from "@/lib/sn";
 import { useBot } from "@/components/shell";
 import { ErrorNote, Loading, Page } from "@/components/ui";
 import { AgeBar, Leaderboard, Legend, MeterList, Pipeline, SERIES, SERIES_DARK, StackedColumns, type Part } from "@/components/charts";
@@ -58,6 +58,49 @@ function issues(d: SnInsights, bot: string): Issue[] {
   if (d.stale.count) out.push({ tone: "low", icon: <FileClock className="size-4" />, title: `${n(d.stale.count, "live article")} not updated in over a year`,
     detail: d.stale.oldest.slice(0, 2).map((a) => a.title).join(" · "), href: `${base}/kb`, action: "Browse" });
   return out;
+}
+
+/** Which live articles to look at first, from everything the platform knows about each one. */
+function HealthSection({ bot }: { bot: string }) {
+  const [mine, setMine] = useState(false);
+  const h = useApi<SnHealthReport>(`/api/chatbots/${bot}/servicenow/health${mine ? "?mine=true" : ""}`);
+  const d = h.data;
+  if (!d || d.total === 0) return null;
+  const tone = { good: "bg-emerald-500", watch: "bg-amber-400", attention: "bg-orange-500" } as const;
+  return (
+    <section>
+      <Heading title="Article health" sub="One score per live article, from Signal, the support site, Try in chatbot, its age and its dates." />
+      <Panel className="p-5">
+        <div className="flex flex-wrap items-center gap-x-6 gap-y-2 text-[13px]">
+          {(["attention", "watch", "good"] as const).map((k) => (
+            <span key={k} className="flex items-center gap-2"><span className={cn("size-2.5 rounded-full", tone[k])} />
+              <span className="font-semibold tabular-nums">{d.counts[k].toLocaleString()}</span> <span className="text-muted">{HEALTH_LABEL[k].toLowerCase()}</span></span>
+          ))}
+          <span className="text-muted">{n(d.no_owner, "article has", "articles have")} no owner</span>
+          {d.overdue > 0 && <span className="text-orange-700">{n(d.overdue, "review")} overdue</span>}
+          {d.due_soon > 0 && <span className="text-muted">{n(d.due_soon, "review")} due in 30 days</span>}
+          <label className="ml-auto flex items-center gap-2 text-muted"><input type="checkbox" checked={mine} onChange={(e) => setMine(e.target.checked)} /> Only mine</label>
+        </div>
+        {d.articles.length === 0 ? (
+          <p className="mt-4 flex items-center gap-2 text-[13px] text-neutral-600"><CheckCircle2 className="size-4 text-emerald-600" /> {mine ? "Nothing of yours needs a look." : "Nothing is known to be wrong with any live article."}</p>
+        ) : (
+          <div className="mt-4 divide-y divide-line border-t border-line">
+            {d.articles.slice(0, 12).map((a) => (
+              <Link key={a.id} href={`/${bot}/servicenow/article/${a.id}`} className="group flex items-start gap-4 py-3 hover:bg-subtle">
+                <span className={cn("mt-0.5 w-10 shrink-0 rounded-lg px-1.5 py-1 text-center text-xs font-semibold tabular-nums text-white", tone[a.level])}>{a.score}</span>
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-sm font-medium text-ink">{a.number ? `${a.number} · ` : ""}{a.title}</span>
+                  <span className="mt-0.5 block text-xs text-muted">{a.reasons.join(" · ")}</span>
+                </span>
+                <span className="shrink-0 text-xs text-muted">{a.owner ?? "No owner"}</span>
+              </Link>
+            ))}
+          </div>
+        )}
+        {d.articles.length > 12 && <p className="mt-3 text-xs text-muted">And {(d.articles.length - 12 + d.more).toLocaleString()} more with something to look at.</p>}
+      </Panel>
+    </section>
+  );
 }
 
 function Body({ d, bot, range, setRange }: { d: SnInsights; bot: string; range: Range; setRange: (r: Range) => void }) {
@@ -160,6 +203,8 @@ function Body({ d, bot, range, setRange }: { d: SnInsights; bot: string; range: 
         <Heading title="Where the articles are" sub={`${n(d.total, "article")}, from first draft to retired. Select a stage to open it.`} />
         <Pipeline stages={stages} hrefFor={(k) => `/${bot}/servicenow/kb?state=${k}`} />
       </section>
+
+      <HealthSection bot={bot} />
 
       {/* ── attention + automation ── */}
       <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)]">

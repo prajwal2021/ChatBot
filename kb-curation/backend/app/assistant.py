@@ -110,6 +110,7 @@ How you work
 - You have tools to search the sources, list them and read one in full. Use them whenever a request touches what is in the sources (names, facts, numbers, dates, procedures, what a document says), even if you think you know. When a search misses, search again with other words or read the likely source. Read the whole source when asked to summarise, review or compare documents. Several searches in one step are fine.
 - Ground what you say about the sources in the passages you get, and cite each fact with its passage number in square brackets, like [3] or [2][5], right after the fact. In tables and lists, put the citation inside the cell or item. Cite only numbers that tool results gave you in this answer; never make one up.
 - When sources disagree, or one looks outdated (an older date or version, "old" in its title), say so, go by the newest, and name both. If it matters which one the person means, ask.
+- The rest of KB Curation is one tool away: search_platform looks through the knowledge base articles the chatbots answer from, Signal topics (questions the assistants couldn't answer), visitor comments and requests, and Worklog issues; read_article opens one article. Use them when the request is about those, not for what the sources here cover. Facts from there have no passage number: name where each comes from instead (the KB number, the issue key, the topic's title).
 - When the sources don't cover something, say so plainly. You may then help from general knowledge, but mark that part clearly as not from their sources.
 - Do the real work a capable assistant does: draft emails and documents, make tables, checklists and plans, compare, explain, calculate, brainstorm, translate, write or review code. Use the sources wherever they are relevant.
 - Ask instead of guessing. When a request is ambiguous in a way that changes the answer (it could mean different documents, people, terms, dates or kinds of output), or a task needs something only the person knows that shapes the whole result (purpose, audience, which option), ask. Search first when the sources could settle it. Don't ask when a sensible default exists: go ahead and say the assumption in one line. For a small missing detail in a draft (a date, a name), write the draft with a clear [placeholder] instead. One question at a time, and never one the conversation already answered.
@@ -140,6 +141,16 @@ TOOLS = {
         "params": {"source_id": {"type": "integer"},
                    "start": {"type": "integer", "description": "First passage to read, counted from 1. Default 1."}},
         "required": ["source_id"]},
+    "search_platform": {
+        "description": "Search outside these sources, in the rest of KB Curation: knowledge base articles (what the chatbots answer from), "
+                       "Signal topics (questions the assistants couldn't answer), visitor comments and requests, and Worklog issues. "
+                       "Only what the person may open is searched. Use when they ask about the knowledge bases, the chatbots' gaps or work items.",
+        "params": {"query": {"type": "string", "description": "What to look for."}},
+        "required": ["query"]},
+    "read_article": {
+        "description": "Read one knowledge base article in full, by the article id search_platform gave or its KB number (e.g. KB0031445).",
+        "params": {"article": {"type": "string", "description": "Article id or KB number."}},
+        "required": ["article"]},
     "ask_user": {
         "description": "The only way to ask the person a clarifying question. Shows one short question with 2 to 5 complete, "
                        "clickable answers as buttons (no placeholders; they can also type). Your turn ends here; their reply comes next.",
@@ -246,6 +257,26 @@ class Turn:
         tail = f"\n\n(Passages {start}–{last} of {s.chunks}.{' Call read_source again with start=' + str(last + 1) + ' for more.' if last < s.chunks else ' That is the end.'})"
         return self.show(ps) + tail, f"passages {start}–{last} of {s.chunks}"
 
+    def _user(self) -> User | None:
+        return self.db.get(User, self.scope.user_id) if self.scope.user_id else None
+
+    def search_platform(self, query: str) -> tuple[str, str]:
+        from . import everything
+        u = self._user()
+        if u is None:
+            return "The rest of the platform can't be searched here.", "not available"
+        found = everything.search(self.db, u, query)
+        n = sum(len(v) for v in found.values())
+        return everything.as_text(found), f"{n} result{'s' if n != 1 else ''} across the platform" if n else "nothing found"
+
+    def read_article(self, article: str) -> tuple[str, str]:
+        from . import everything
+        u = self._user()
+        if u is None:
+            return "Articles can't be read here.", "not available"
+        text = everything.read_article(self.db, u, article)
+        return text, "not found" if text.startswith("There is no article") else text.split("\n", 1)[0][:80]
+
     def save_note(self, title: str, content: str) -> tuple[str, str]:
         if not self.scope.note_project:
             return "Notes can't be saved here.", "not allowed"
@@ -283,6 +314,10 @@ def label(name: str, args: dict, turn: Turn) -> str:
         sid = a.get("source_id")
         t = turn.db.scalar(select(PkSource.title).where(PkSource.id == sid)) if isinstance(sid, int) and turn.allowed([sid]) else None
         return f"Reading “{t}”" if t else "Reading a source"
+    if name == "search_platform":
+        return f"Searching KB Curation for “{str(a.get('query', ''))[:80]}”"
+    if name == "read_article":
+        return f"Reading article {str(a.get('article', ''))[:40]}"
     if name == "save_note":
         return f"Saving a note “{str(a.get('title', ''))[:80]}”"
     return name

@@ -4,6 +4,7 @@ from __future__ import annotations
 from datetime import datetime
 
 from sqlalchemy import Boolean, ForeignKey, Integer, LargeBinary, String, Text
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from .db import Base
@@ -25,6 +26,11 @@ class SignalTopic(Base):
     status: Mapped[str] = mapped_column(String(10), default="open", index=True)
     centroid: Mapped[bytes | None] = mapped_column(LargeBinary)        # mean embedding of its questions
     issue_id: Mapped[int | None] = mapped_column(ForeignKey("work_issues.id", ondelete="SET NULL"))
+    # the article that should answer it (picked by a person, or drafted from the topic), and what the live chatbot
+    # said when the topic's questions were last asked again: {at, by, chatbot_version, results, total, fixed, judged}
+    article_id: Mapped[int | None] = mapped_column(ForeignKey("sn_articles.id", ondelete="SET NULL"))
+    recheck: Mapped[dict] = mapped_column(JSONB, default=dict)
+    rechecked_at: Mapped[datetime | None] = mapped_column(TS)
     filed_by: Mapped[str | None] = mapped_column(String(80))
     filed_at: Mapped[datetime | None] = mapped_column(TS)
     dismissed_by: Mapped[str | None] = mapped_column(String(80))

@@ -299,6 +299,8 @@ def run_once() -> dict:
     try:
         with SessionLocal() as db:
             result = refresh(db)
+            from . import signal_loop
+            result["rechecks_started"] = signal_loop.auto(db)
         _state.update(last_run=now().isoformat(), last_error=None)
         return result
     except Exception as e:  # noqa: BLE001  (the schedule must keep going; the page shows the error)
@@ -360,10 +362,15 @@ def topic_dict(db: Session, t: SignalTopic, since: datetime | None, items: list[
     issue = _issue_info(db, t.issue_id)
     status = t.status
     after = 0
+    from . import signal_loop as loop
+    fixed = loop.verified(t.recheck) and t.status != "dismissed"
     if issue and issue["done"]:
         status = "resolved"
         done_at = _parse_ts(issue["done_at"])
         after = sum(1 for i in items if done_at and i.asked_at and i.asked_at > done_at)
+    elif fixed:                                   # the chatbot now answers every question that was asked again
+        status = "resolved"
+        after = sum(1 for i in items if t.rechecked_at and i.asked_at and i.asked_at > t.rechecked_at)
     kinds: dict[str, int] = {}
     channels: dict[str, int] = {}
     for i in items:
@@ -377,6 +384,8 @@ def topic_dict(db: Session, t: SignalTopic, since: datetime | None, items: list[
             "gap": kinds.get("kb_gap", 0), "issue": issue, "asked_after_resolved": after,
             "filed_by": t.filed_by, "filed_at": t.filed_at.isoformat() if t.filed_at else None,
             "dismissed_by": t.dismissed_by, "dismissed_reason": t.dismissed_reason,
+            "article": loop.article_info(db, t) if t.article_id else None, "recheck": t.recheck or None, "verified": fixed,
+            "rechecking": loop.is_running(t.id),
             "sample": next((i.question for i in sorted(items, key=lambda x: x.asked_at or now(), reverse=True)), "")}
 
 

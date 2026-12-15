@@ -723,6 +723,18 @@ def start_background() -> None:
     if KB_DOC_WATCH_MINUTES > 0:
         threading.Thread(target=_watch, name="cb-doc-watch", daemon=True).start()
 
+def feed_sections(db: Session, bot: Chatbot, v) -> list[dict]:
+    """[{opener, title, entry_id, article_id, number}] for the version the chatbot reads, in document order."""
+    from .cb_docx import opener_of
+    if bot.direct_feed:
+        return [{"opener": opener_of(it), "title": it["title"], "entry_id": None, "article_id": it["entry_id"], "number": it.get("number")}
+                for it in direct_items(v)]
+    items = sorted(v.items, key=lambda i: (i.get("position", 0), i["entry_id"]))
+    ids = {it.get("article_id") for it in items if it.get("article_id")}
+    numbers = dict(db.execute(select(SnArticle.id, SnArticle.number).where(SnArticle.id.in_(ids))).all()) if ids else {}
+    return [{"opener": opener_of(it), "title": it["title"], "entry_id": it["entry_id"], "article_id": it.get("article_id"),
+             "number": numbers.get(it.get("article_id"))} for it in items]
+
 
 # ── publish: a snapshot kept in the app ──────────────────────────────────────────────────────────────────────────
 

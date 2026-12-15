@@ -54,6 +54,9 @@ def _selected_date(date: Optional[str]) -> str:
     return selected
 
 
+_feedback_text: dict[str, str] = {}      # log id -> the reason typed with a thumbs down, filled by _feedback_by_log_id
+
+
 def _feedback_by_log_id(date: str) -> dict[str, str]:
     """Thumbs up/down given on that day's answers ("thumbs_up" | "thumbs_down"), by log id. Feedback is saved on the
     log record, not the trace, after the trace was written; an answer finished just before midnight is logged on the
@@ -76,9 +79,13 @@ def _feedback_by_log_id(date: str) -> dict[str, str]:
                     record = json.loads(line)
                 except (json.JSONDecodeError, UnicodeDecodeError):
                     continue
-                kind = (record.get("feedback") or {}).get("type")
-                if record.get("log_id") and kind:
-                    out[record["log_id"]] = kind
+                fb = record.get("feedback") or {}
+                if record.get("log_id") and fb.get("type"):
+                    out[record["log_id"]] = fb["type"]
+                    if fb.get("text"):                       # what the person said was wrong, when they said
+                        _feedback_text[record["log_id"]] = fb["text"]
+                    else:
+                        _feedback_text.pop(record["log_id"], None)
     return out
 
 
@@ -92,6 +99,8 @@ def _read_traces(agent: str, date: str) -> list[dict]:
         for t in traces:
             if t.get("log_id") in feedback:
                 t["feedback"] = feedback[t["log_id"]]
+                if t["log_id"] in _feedback_text:
+                    t["feedback_text"] = _feedback_text[t["log_id"]]
     return traces
 
 

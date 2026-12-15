@@ -1,5 +1,6 @@
 "use client";
-import { BookOpenCheck, ChartColumn, Check, ChevronDown, ChevronsUpDown, GitCompareArrows, Globe, History, Info, Link2, ListChecks, LogOut, Plus, Rocket, Settings, UserRound, Users, Bot as BotIcon, ExternalLink, LayoutDashboard, LayoutGrid, LifeBuoy, Lock, MessagesSquare, Orbit, Radar, ShieldCheck, Waypoints } from "lucide-react";
+import { NoticeBell } from "@/components/notices";
+import { BookOpenCheck, ChartColumn, Check, ChevronDown, ChevronsUpDown, GitCompareArrows, Globe, History, Info, Link2, ListChecks, LogOut, Plus, Rocket, Settings, UserRound, Users, Bot as BotIcon, ExternalLink, LayoutDashboard, LayoutGrid, LifeBuoy, Lock, MessagesSquare, Orbit, Radar, ShieldCheck, Waypoints, Search, Phone } from "lucide-react";
 import Link from "next/link";
 import { useParams, usePathname, useRouter } from "next/navigation";
 import { useEffect, useRef, useState, type ReactNode } from "react";
@@ -50,6 +51,7 @@ const NAV: { group?: string; items: { href: string; label: string; icon: typeof 
     { href: "/chatbot/links", label: "Categories and links", icon: Link2 },
     { href: "/chatbot/checks", label: "Release check", icon: ShieldCheck },
     { href: "/chatbot/publish", label: "Publish", icon: Rocket, badge: "pub" },
+    { href: "/chatbot/voice", label: "Voice agent", icon: Phone, admin: true },
   ] },
 ];
 
@@ -130,10 +132,15 @@ export function Shell({ children }: { children: ReactNode }) {
           )}
         </div>
 
+        <form className="relative px-3 pb-1" onSubmit={(e) => { e.preventDefault(); const q = new FormData(e.currentTarget).get("q")?.toString().trim(); if (q) router.push(`/search?q=${encodeURIComponent(q)}&from=${encodeURIComponent(path)}`); }}>
+          <Search className="pointer-events-none absolute left-5.5 top-[9px] size-3.5 text-neutral-500" />
+          <input name="q" aria-label="Search everything" placeholder="Search everything" className="h-8 w-full rounded-lg border border-white/10 bg-white/5 pl-8 pr-2 text-[13px] text-white placeholder:text-neutral-500 outline-none focus:border-white/30" />
+        </form>
+
         <nav className="scroll-thin flex-1 overflow-y-auto px-3 pb-3">
           {/* a chatbot that reads the release itself still shows its chatbot KB, without the review and publish steps */}
           {/* the chatbot KB spans every category, so someone limited to a few categories does not get its menu */}
-          {NAV.filter((g) => g.group !== "Chatbot" || current?.whole !== false).map((g) => (g.group === "Chatbot" && current?.direct_feed ? { ...g, items: g.items.filter((it) => it.href === "/chatbot") } : g)).map((g, gi) => (
+          {NAV.filter((g) => g.group !== "Chatbot" || current?.whole !== false).map((g) => (g.group === "Chatbot" && current?.direct_feed ? { ...g, items: g.items.filter((it) => ["/chatbot", "/chatbot/voice"].includes(it.href)) } : g)).map((g, gi) => (
             <div key={gi} className="mt-3">
               {g.group && <div className="px-2.5 pb-1 text-[11px] font-medium uppercase tracking-wider text-neutral-500">{g.group}</div>}
               {g.items.filter((it) => (!it.admin || me?.is_admin) && (!it.whole || current?.whole !== false)).map((it) => {
@@ -174,6 +181,7 @@ export function Shell({ children }: { children: ReactNode }) {
             <ExternalLink className="size-4" strokeWidth={1.8} /> Open the support site
           </Link>
         )}
+        <NoticeBell className="mx-3 mb-0.5" />
         <Link href={`/${bot}/servicenow/how-it-works`} className={cn("mx-3 mb-2 flex h-8 items-center gap-2.5 rounded-lg px-2.5 text-[13px] font-medium", path.endsWith("/how-it-works") ? NAV_ON : NAV_OFF)}>
           <Info className="size-4" strokeWidth={1.8} /> How it works
         </Link>

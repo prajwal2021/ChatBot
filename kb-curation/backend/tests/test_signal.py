@@ -176,3 +176,71 @@ def test_regroup_and_naming_order(sig):
     signal_api.name_topics(s)
     titles = {t.title: t.named for t in s.query(SignalTopic)}
     assert titles == {"SAT and ACT testing dates": True, "parent portal login": False}   # one question: not sent to the AI
+
+
+def test_topic_to_draft_article_and_asked_again(sig, monkeypatch):
+    """The loop: a topic becomes a draft article, and once it is published the chatbot is asked the questions again."""
+    from app import chat_test, signal_loop
+    from app.models import SnArticle, SnCategory
+    from tests.conftest import DB
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import sessionmaker
+
+    c, s, signal_api, k12, online, admin, sme, who = sig
+    cat = SnCategory(chatbot_id=k12.id, sys_id="c1", name="Testing", path="Testing")
+    old = SnArticle(chatbot_id=k12.id, status="published", number="KB001", title="SAT and ACT testing", content="Old text about SAT testing.")
+    s.add_all([cat, old])
+    s.commit()
+    signal_api.pull(s, _feed(("k12", "When is the SAT this spring?", "kb_gap"), ("k12", "ACT testing dates?", "kb_gap")))
+    signal_api.cluster(s)
+    signal_api.name_topics(s)
+    t = c.get("/api/signal/topics", params={"kb": "k12"}).json()["topics"][0]
+    assert t["article"] is None and t["recheck"] is None
+
+    got = c.get(f"/api/signal/topics/{t['id']}/articles").json()                    # the article that looks like it is about this
+    assert [a["number"] for a in got["articles"]] == ["KB001"] and got["suggested_answer"] == "SAT dates are ..."
+    assert got["categories"] == [{"id": cat.id, "path": "Testing"}]
+
+    p = c.post("/api/work/projects", json={"name": "K-12 KB", "key": "KB"}).json()
+    c.post(f"/api/signal/topics/{t['id']}/file", json={"project_id": p["id"]})
+    r = c.post(f"/api/signal/topics/{t['id']}/draft", json={"category_id": cat.id}).json()["article"]
+    a = s.get(SnArticle, r["id"])
+    assert a.status == "draft" and a.p_content == "SAT dates are ..." and a.p_title == "SAT and ACT testing dates" and r["in_chatbot"] is False
+    issue = c.get("/api/work/issues/KB-1").json()                                    # the issue knows its topic, and hears about the draft
+    assert issue["signal"]["id"] == t["id"] and issue["signal"]["article"]["id"] == a.id and issue["signal"]["questions"] == 2
+    assert "A draft is in KB Curation" in issue["comments"][-1]["text"]
+
+    # tie it to the existing article instead: the suggested answer becomes a pending change on it
+    assert c.post(f"/api/signal/topics/{t['id']}/article", json={"article_id": old.id}).json()["article"]["number"] == "KB001"
+    c.post(f"/api/signal/topics/{t['id']}/draft", json={})
+    s.refresh(old)
+    assert old.status == "published" and old.p_stage == "draft" and old.p_content.endswith("SAT dates are ...") and old.content == "Old text about SAT testing."
+    assert c.post(f"/api/signal/topics/{t['id']}/draft", json={}).status_code == 409   # not twice
+
+    # published and in the chatbot: the questions are asked again and judged
+    monkeypatch.setattr(signal_loop, "SessionLocal", sessionmaker(create_engine(DB), expire_on_commit=False))
+    monkeypatch.setattr(signal_loop, "_ask", lambda key, q: "The SAT is on March 8." if "SAT" in q else "I don't have that.")
+    monkeypatch.setattr(signal_loop.ai, "ask_json", lambda system, user, **k: {"verdict": "not" if "I don't have that" in user else "answered", "reason": "r"})
+    monkeypatch.setattr(chat_test, "freshness", lambda db, bot: {"chatbot_version": 3, "state": "current"})
+    s.commit()
+    out = signal_loop.recheck(t["id"], "Pat")
+    assert (out["total"], out["fixed"], out["chatbot_version"]) == (2, 1, 3)
+    s.expire_all()
+    got = c.get(f"/api/signal/topics/{t['id']}").json()["topic"]
+    assert got["status"] == "filed" and got["verified"] is False and got["recheck"]["fixed"] == 1
+    assert "1 of 2 answered" in c.get("/api/work/issues/KB-1").json()["comments"][-1]["text"]
+
+    monkeypatch.setattr(signal_loop, "_ask", lambda key, q: "The SAT is on March 8 and the ACT on April 12.")
+    signal_loop.recheck(t["id"], "Signal")
+    s.expire_all()
+    got = c.get(f"/api/signal/topics/{t['id']}").json()["topic"]
+    assert got["verified"] is True and got["status"] == "resolved"                   # fixed, with the issue still open
+    from app.gate_models import GateQuestion                                         # and the release check keeps asking them
+    qs = s.query(GateQuestion).order_by(GateQuestion.id).all()
+    assert [(q.question, q.source) for q in qs] == [("ACT testing dates?", "Signal"), ("When is the SAT this spring?", "Signal")] or \
+        sorted(q.question for q in qs) == ["ACT testing dates?", "When is the SAT this spring?"]
+    assert all(q.reference and q.expect == "answer" for q in qs)
+
+    # the automatic check waits for a publish that is newer than the last check and has reached the chatbot
+    topic_row = s.get(signal_api.SignalTopic, t["id"])
+    assert signal_loop.due(s, topic_row) is False                                     # the article still has a pending change

@@ -237,7 +237,9 @@ def issue(ref: str, user: User = Depends(pk_user), db: Session = Depends(get_db)
     r = core.role(db, user, p)
     parent = db.get(WorkIssue, it.parent_id) if it.parent_id else None
     epic = db.get(WorkIssue, it.epic_id) if it.epic_id else None
+    from .signal_loop import for_issue                 # the Signal topic this issue was filed from, if any
     return core.issue_dict(it, keys, names) | {
+        "signal": for_issue(db, it.id),
         "project": {"id": p.id, "key": p.key, "name": p.name, "board": p.board}, "can_edit": core.allowed(r, "edit"), "can_admin": core.allowed(r, "admin"),
         "sprint": core.sprint_dict(db, db.get(WorkSprint, it.sprint_id)) if it.sprint_id else None,
         "parent": core.issue_dict(parent, keys, names) if parent else None, "epic": core.issue_dict(epic, keys, names) if epic else None,

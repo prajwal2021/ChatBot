@@ -45,3 +45,12 @@ def kb_doc_url(bot_key: str) -> str:
 PERSONAL_MODEL = os.getenv("KB_PERSONAL_MODEL", "gpt-4.1")              # answers questions in a person's Personal KB
 PERSONAL_EMBED_MODEL = os.getenv("KB_PERSONAL_EMBED_MODEL", "text-embedding-3-small")
 PERSONAL_MAX_FILE_MB = int(os.getenv("KB_PERSONAL_MAX_FILE_MB", "25"))
+
+# Where people open the public support site, e.g. https://host/kb-curation (no trailing slash). Used for the link a
+# chatbot visitor gets to follow a question they sent to the team; empty = they get the reference only.
+SUPPORT_SITE_URL = os.getenv("SUPPORT_SITE_URL", "").strip().rstrip("/")
+
+# Voice (voice.py): an ElevenLabs key that may manage Agents and their knowledge base. Empty = the Voice agent page
+# explains what is missing and nothing is ever sent.
+ELEVENLABS_API_KEY = os.getenv("ELEVENLABS_API_KEY", "").strip().strip("'\"")
+ELEVENLABS_API_URL = os.getenv("ELEVENLABS_API_URL", "https://api.elevenlabs.io").strip().rstrip("/")

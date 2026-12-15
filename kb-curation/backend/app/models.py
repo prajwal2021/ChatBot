@@ -5,9 +5,9 @@ crawl_runs / page_events record what each crawl found; kb_versions are immutable
 """
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 
-from sqlalchemy import Boolean, DateTime, Float, ForeignKey, Index, Integer, LargeBinary, String, Text, UniqueConstraint
+from sqlalchemy import Boolean, Date, DateTime, Float, ForeignKey, Index, Integer, LargeBinary, String, Text, UniqueConstraint
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -314,6 +314,8 @@ class SnArticle(Base):
     app_changed: Mapped[bool] = mapped_column(Boolean, default=False)   # a person changed text, flags or state in the app since it came from ServiceNow
     reviewer: Mapped[str | None] = mapped_column(String(80))
     reviewed_at: Mapped[datetime | None] = mapped_column(TS)
+    owner_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), index=True)   # who looks after it
+    review_due: Mapped[date | None] = mapped_column(Date)            # look at it again by this day
     revision: Mapped[int] = mapped_column(Integer, default=0)
     detected_at: Mapped[datetime] = mapped_column(TS, default=now)
     created_at: Mapped[datetime] = mapped_column(TS, default=now)
@@ -632,3 +634,5 @@ class SpStat(Base):
 from . import work_models  # noqa: E402,F401
 from . import signal_models  # noqa: E402,F401  (Signal: gaps from AgentScope, by topic)
 from . import gate_models  # noqa: E402,F401  (release check: test questions and checks per chatbot)
+from . import notice_models  # noqa: E402,F401  (the bell: what each person should know about)
+from . import voice_models  # noqa: E402,F401  (the ElevenLabs voice agent tied to a knowledge base)

@@ -99,6 +99,7 @@ export default function AgentChatPage() {
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
   const [showScrollDown, setShowScrollDown] = useState(false);
   const [activeQuestionId, setActiveQuestionId] = useState<string | null>(null);
+  const [canHandoff, setCanHandoff] = useState(false);
   const streamingRef = useRef(false);
   const scrollRef = useRef<HTMLDivElement>(null);
   const nearBottomRef = useRef(true);
@@ -116,13 +117,14 @@ export default function AgentChatPage() {
   useEffect(() => {
     fetch(`${API_URL}/agents`)
       .then((r) => r.json())
-      .then((agents: { id: string; display_name: string; kb_last_updated?: string | null }[]) => {
+      .then((agents: { id: string; display_name: string; kb_last_updated?: string | null; handoff?: boolean }[]) => {
         const found = agents.find((a) => a.id === agentId);
         if (!found) {
           router.replace("/");
           return;
         }
         setDisplayName(found.display_name);
+        setCanHandoff(Boolean(found.handoff));
         if (found.kb_last_updated) {
           setKbLastUpdated(
             new Intl.DateTimeFormat(undefined, {
@@ -429,7 +431,7 @@ export default function AgentChatPage() {
   );
 
   const handleFeedback = useCallback(
-    (messageId: string, value: "up" | "down" | null) => {
+    (messageId: string, value: "up" | "down" | null, text?: string) => {
       const target = activeConversation?.messages.find((m) => m.id === messageId);
       if (!target?.logId || !target.logDate) return;
       const convId = activeId;
@@ -449,6 +451,7 @@ export default function AgentChatPage() {
         log_id: target.logId,
         log_date: target.logDate,
         feedback_type: value === "up" ? "thumbs_up" : value === "down" ? "thumbs_down" : "cleared",
+        feedback_text: value === "down" ? (text ?? "").trim().slice(0, 2000) : "",
       });
       const send = () =>
         fetch(`${API_URL}/feedback`, {
@@ -463,6 +466,40 @@ export default function AgentChatPage() {
         .catch(() => { /* feedback is best-effort */ });
     },
     [activeConversation, activeId]
+  );
+
+  // "Send this to the team": the question behind an answer, with the conversation up to it, goes to the SMEs' inbox.
+  const handleHandoff = useCallback(
+    async (messageId: string, form: { name: string; email: string; note: string }) => {
+      const messages = activeConversation?.messages ?? [];
+      const at = messages.findIndex((m) => m.id === messageId);
+      if (at < 0) throw new Error("That answer is no longer here.");
+      const upTo = messages.slice(0, at + 1).filter((m) => !m.error && m.content);
+      const question = [...upTo].reverse().find((m) => m.role === "user")?.content ?? "";
+      const r = await fetch(`${API_URL}/handoff/${agentId}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          message: question.slice(0, 2000),
+          name: form.name.trim(),
+          email: form.email.trim(),
+          note: form.note.trim(),
+          log_id: messages[at].logId ?? "",
+          history: upTo.slice(-12).map((m) => ({ role: m.role, content: m.content.slice(0, 8000) })),
+        }),
+      });
+      const data = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(typeof data.detail === "string" ? data.detail : "That couldn't be sent. Please try again.");
+      const convId = activeId;
+      setConversations((prev) =>
+        prev.map((c) =>
+          c.id === convId
+            ? { ...c, messages: c.messages.map((m) => (m.id === messageId ? { ...m, handoff: { ref: data.ref, url: data.url } } : m)) }
+            : c
+        )
+      );
+    },
+    [activeConversation, activeId, agentId]
   );
 
   const handleRegenerate = useCallback(() => {
@@ -529,6 +566,7 @@ export default function AgentChatPage() {
                         isLast && msg.role === "assistant" && !msg.isStreaming ? handleRegenerate : undefined
                       }
                       onFeedback={handleFeedback}
+                      onHandoff={canHandoff ? handleHandoff : undefined}
                     />
                   );
                 })}

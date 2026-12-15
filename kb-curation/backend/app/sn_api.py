@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import re
+from datetime import date
 import secrets
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
@@ -11,7 +12,7 @@ from pydantic import BaseModel
 from sqlalchemy import case, func, literal, select, update
 from sqlalchemy.orm import Session, defer
 
-from . import ai, docgen, insights as insights_mod, servicenow as sn, sn_ai
+from . import ai, docgen, health, insights as insights_mod, servicenow as sn, sn_ai
 from .config import DATA_DIR, PUBLIC_API_BASE, SN_IMPORT_TOKEN
 from .db import get_db
 from .diffing import line_diff, word_diff
@@ -450,9 +451,34 @@ def _detail(db: Session, a: SnArticle) -> dict:
     d["in_release"] = v.number if v and any(i.get("entry_id") == a.id for i in v.items or []) else None
     l = db.get(SnLink, a.p_link_id) if a.p_link_id else None
     d["link"] = {"id": l.id, "url": l.url, "title": l.title} if l else None
+    d["owner_id"], d["review_due"] = a.owner_id, a.review_due
+    owner = db.get(User, a.owner_id) if a.owner_id else None
+    d["owner"] = owner.name if owner else None
+    d["health"] = health.one(db, a)
     d["history"] = [{"id": h.id, "action": h.action, "actor": h.actor, "detail": h.detail, "created_at": h.created_at}
                     for h in db.scalars(select(SnArticleEvent).where(SnArticleEvent.article_id == a.id).order_by(SnArticleEvent.id.desc()).limit(40))]
     return d
+
+
+class CareIn(BaseModel):
+    owner_id: int | None = None
+    review_due: date | None = None
+
+
+@router.patch("/api/servicenow/articles/{aid}/care")
+def article_care(aid: int, b: CareIn, user: User = Depends(current_user), who: str = Depends(actor), db: Session = Depends(get_db)):
+    """Who looks after the article and when it should be reviewed again. Send only what changes; null clears."""
+    a = _article(db, aid, user)
+    guard(health.set_care, db, a, who, b.model_dump(include=b.model_fields_set))
+    db.commit()
+    return _detail(db, a)
+
+
+@router.get("/api/chatbots/{key}/servicenow/health")
+def health_report(mine: bool = False, bot: Chatbot = Depends(get_bot), cats: set[int] | None = Depends(bot_cats),
+                  user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """Every live article's health score, worst first, with the reasons; and who can own an article."""
+    return health.report(db, bot, cats, user, mine) | {"people": health.people(db, bot)}
 
 
 @router.get("/api/servicenow/articles/{aid}")

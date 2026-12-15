@@ -86,6 +86,10 @@ def _to_trace_chunk(chunk: dict) -> TraceChunk:
         "chunk_index": _chunk_index(chunk),
         "score":       _chunk_score(chunk),
         "image_ids":   chunk.get("image_ids", []),
+        # the block of the KB document the passage sits in, and the KB Curation article behind it when known:
+        # {title, entry_id, article_id, number}
+        "section":     chunk.get("section", ""),
+        "article":     chunk.get("article"),
     }
 
 
@@ -105,12 +109,19 @@ def build_trace(
     crisis_intercepted:  bool = False,
     guardrail_triggered: bool = False,
     log_id:              str | None = None,
+    kb_version:          str | None = None,   # "v7": the KB Curation version loaded; None when the SharePoint document is the source
 ) -> ChatbotTrace:
     chunks = retrieval_result.get("chunks", []) or []
     trace_chunks: List[TraceChunk] = [_to_trace_chunk(c) for c in chunks]
     scores = [_chunk_score(c) for c in chunks] if chunks else [0.0]
 
     collection = AGENT_COLLECTION_MAP.get(agent, agent)
+    # the articles behind the evidence, best passage first, each once
+    articles: list[dict] = []
+    for c in trace_chunks:
+        a = c.get("article")
+        if a and a not in articles:
+            articles.append(a)
 
     return {
         "trace_id":   str(uuid4()),
@@ -119,7 +130,8 @@ def build_trace(
         "source":     "ttu_chatbot",
         "agent":      agent,
 
-        "kb_version":     _kb_version(),
+        "kb_version":     kb_version or _kb_version(),
+        "kb_source":      "kb_curation" if kb_version else "document",
         "prompt_version": "v1.0",
         "model":          model_used,
 
@@ -136,6 +148,7 @@ def build_trace(
             "max_score":        max(scores),
             "min_score":        min(scores),
             "chunks":           trace_chunks,
+            "articles":         articles,
         },
 
         "answer": {

@@ -215,6 +215,11 @@ def _add_text(par, text: str, bold: bool = False) -> None:
         par.add_run(text[pos:]).bold = bold or None
 
 
+def opener_of(it: dict) -> str:
+    """The line an entry's block opens with in the document."""
+    return (it.get("opener") or f"If asked questions about {it['title']}, answer with").strip()
+
+
 def build(items: list[dict], bullets_as_steps: bool = False) -> bytes:
     """A Word document shaped like the chatbot's own: each entry opens with its "If asked questions about …" line, then
     its text as bold headings, list paragraphs, tables and hyperlinks. items: [{title, content, opener?}].
@@ -222,7 +227,7 @@ def build(items: list[dict], bullets_as_steps: bool = False) -> bytes:
     the chatbot's reader labels "Step N:"); off, bullets stay bullets."""
     doc = Document()
     for it in items:
-        opener = (it.get("opener") or f"If asked questions about {it['title']}, answer with").strip()
+        opener = opener_of(it)
         _add_text(doc.add_paragraph(), opener, bold=True)
         lines = (it.get("content") or "").split("\n")
         i = 0

@@ -19,6 +19,7 @@ export type SnArticleDetail = SnArticle & {
   diff?: DiffLine[]; added?: number; removed?: number; diff_base: "approved" | "servicenow" | null;
   link: { id: number; url: string; title: string | null } | null;
   word_diff: WordSeg[] | null; same_as_servicenow: boolean; in_release: number | null;
+  owner_id: number | null; owner: string | null; review_due: string | null; health: SnHealth | null;
   pages: { id: number; url: string; title: string | null; status: SnLinkStatus; article_id: number | null }[];
   history: { id: number; action: string; actor: string; detail: Record<string, unknown>; created_at: string }[];
 };
@@ -94,3 +95,11 @@ export type SnInsights = {
     recent: { number: number; at: string; by: string; note: string; stats: { added?: number; modified?: number; removed?: number; total?: number } }[];
   };
 };
+
+/** One article's health: 100 = nothing wrong known. Reasons say, in plain words, what took points away. */
+export type SnHealth = { score: number; level: "good" | "watch" | "attention"; reasons: string[] };
+export type SnHealthRow = SnHealth & { id: number; number: string | null; title: string; owner_id: number | null; owner: string | null;
+  review_due: string | null; overdue: boolean; views: number; questions: number };
+export type SnHealthReport = { total: number; counts: Record<SnHealth["level"], number>; average: number | null; no_owner: number; overdue: number;
+  due_soon: number; mine: number; articles: SnHealthRow[]; more: number; people: { id: number; name: string }[] };
+export const HEALTH_LABEL: Record<SnHealth["level"], string> = { good: "Good", watch: "Worth a look", attention: "Needs attention" };
