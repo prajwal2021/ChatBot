@@ -126,14 +126,43 @@ def test_not_required_without_questions_or_setup(kb, gate, env, monkeypatch):  #
         g.start(s, bot, "Admin", background=False)
 
 
-def test_judge_decides_clear_cases_without_the_ai(gate):
+def test_every_answer_goes_to_the_judge(gate, monkeypatch):
+    from app import ai
     g, _ = gate
+    seen = []
+
+    def judge_ai(system, user, **kw):
+        ids = [int(x) for x in __import__("re").findall(r"id: (\d+)", user)]
+        seen.extend(ids)
+        return {"results": [{"id": i, "pass": True, "reason": "complete"} for i in ids]}
+
+    monkeypatch.setattr(ai, "ask_json", judge_ai)
     got = g.judge([
-        {"qid": 1, "expect": "answer", "answered": False, "question": "q", "reference": "r", "answer": "I don't know"},
+        # the chatbot's "not answered" signal fires on a full answer that says one detail isn't published
+        {"qid": 1, "expect": "answer", "answered": False, "question": "q", "reference": "r", "answer": "Log in to Focus... the date is not published."},
         {"qid": 2, "expect": "decline", "answered": False, "question": "q", "reference": "", "answer": "Can't help"},
         {"qid": 3, "expect": "answer", "answered": None, "question": "q", "reference": "r", "answer": "", "error": "Not answered: timeout"},
     ])
-    assert got == {1: (False, "Said it couldn't answer."), 2: (True, "Declined, as expected."), 3: (None, "Not answered: timeout")}
+    assert seen == [1, 2]
+    assert got == {1: (True, "complete"), 2: (True, "complete"), 3: (None, "Not answered: timeout")}
+
+
+def test_rejudge_uses_saved_answers(kb, gate, env, monkeypatch):  # noqa: F811
+    from app import ai
+    g, calls = gate
+    s, bot, cb = kb["s"], kb["bot"], kb["cb"]
+    from app.gate_models import GateQuestion
+    cb.publish_version(s, bot, "v1", "Pat")
+    s.add(GateQuestion(chatbot_id=bot.id, question="How late can I get a refund?", reference="No refunds after 30 days."))
+    s.commit()
+    monkeypatch.setattr(ai, "ask_json", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("judge down")))
+    (live,) = g.start(s, bot, "Admin", background=False)
+    s.expire_all()
+    assert (live.status, live.passed, g.run_dict(live)["unjudged"]) == ("done", 0, 1)
+    asked = calls["asks"]
+    monkeypatch.setattr(ai, "ask_json", lambda system, user, **k: {"results": [{"id": int(__import__("re").search(r"id: (\d+)", user).group(1)), "pass": True, "reason": "ok"}]})
+    g.rejudge(s, live, "Admin")
+    assert (live.passed, calls["asks"]) == (1, asked)            # judged again, the chatbot not asked again
 
 
 def test_seed_picks_common_subjects_and_declines(kb, monkeypatch):  # noqa: F811
