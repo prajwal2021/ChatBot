@@ -631,3 +631,4 @@ class SpStat(Base):
 # Worklog and Orbit keep their tables in work_models; importing it here registers them wherever the models are loaded.
 from . import work_models  # noqa: E402,F401
 from . import signal_models  # noqa: E402,F401  (Signal: gaps from AgentScope, by topic)
+from . import gate_models  # noqa: E402,F401  (release check: test questions and checks per chatbot)

@@ -16,7 +16,7 @@ from pydantic import BaseModel
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.orm import Session
 
-from . import ai, assistant, categorize, cb_api, chat_test, support, chatbot_kb, docgen, gdocs, pipeline, publish, review, scope, servicenow, sn_api, personal, team, orbit_api, orbit_connect, work_api, signal_api
+from . import ai, assistant, categorize, cb_api, chat_test, support, chatbot_kb, docgen, gdocs, pipeline, publish, review, scope, servicenow, sn_api, personal, team, orbit_api, orbit_connect, work_api, signal_api, gate
 from .config import DATA_DIR, EXTRA_ORIGINS, WEB_ORIGIN
 from .crawler import canon
 from .db import Base, SessionLocal, engine, get_db
@@ -117,6 +117,7 @@ async def lifespan(_: FastAPI):
     chatbot_kb.start_background()   # watches the chatbot's Word document, when a link is configured
     personal.start_background()     # indexes Personal KB sources, and picks up any a restart interrupted
     signal_api.start_background()   # pulls AgentScope's gaps every hour, when it is set up
+    gate.recover()                  # release checks cut off by a restart are marked failed
     yield
 
 
@@ -152,6 +153,7 @@ app.include_router(chat_test.router)  # "Try it in the chatbot": ask the live ch
 app.include_router(support.public)    # the public support site: no sign-in
 app.include_router(support.router)    # the SMEs' Feedback inbox for it
 app.include_router(signal_api.router)  # Signal: what the assistants couldn't answer, by topic, from AgentScope
+app.include_router(gate.router)         # release check: test questions run against a KB version before publishing
 
 
 class LoginIn(BaseModel):

@@ -1,9 +1,10 @@
 "use client";
-import { CheckCircle2, Download, Info, Rocket } from "lucide-react";
+import { AlertTriangle, CheckCircle2, Download, Info, Rocket, ShieldCheck } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
 import { API, api, useApi } from "@/lib/api";
 import type { CbDraft, CbOverview, CbVersion } from "@/lib/cb";
+import type { GateState } from "@/lib/gate";
 import { useBot } from "@/components/shell";
 import { ChangeList } from "@/components/changes";
 import { Badge, Button, Card, Empty, ErrorNote, Loading, Page, PageHeader, Tabs, useToast } from "@/components/ui";
@@ -17,6 +18,10 @@ export default function ChatbotPublishPage() {
   const draft = useApi<CbDraft>(`/api/chatbots/${bot}/chatbot/draft`);
   const versions = useApi<CbVersion[]>(`/api/chatbots/${bot}/chatbot/versions`);
   const o = useApi<CbOverview>(`/api/chatbots/${bot}/chatbot/overview`);
+  const gate = useApi<GateState>(`/api/chatbots/${bot}/release-check`, 5000);
+  const g = gate.data;
+  const blocked = !!g && g.required && !g.ok;
+  const [override, setOverride] = useState("");
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
   const [kind, setKind] = useState<Kind>("all");
@@ -41,11 +46,13 @@ export default function ChatbotPublishPage() {
   const publish = async () => {
     setBusy(true);
     try {
-      const v = await api<CbVersion>(`/api/chatbots/${bot}/chatbot/publish`, { body: { note } });
+      const v = await api<CbVersion>(`/api/chatbots/${bot}/chatbot/publish`, { body: { note, override: blocked ? override : "" } });
       toast(`Chatbot KB version ${v.number} is published`);
       setNote("");
+      setOverride("");
       draft.reload();
       versions.reload();
+      gate.reload();
     } catch (e) { toast((e as Error).message, true); } finally { setBusy(false); }
   };
   const summary = d ? [[d.counts.added, "new"], [d.counts.modified, "changed"], [d.counts.removed, "removed"]].filter(([n]) => n).map(([n, w]) => `${n} ${w}`).join(", ") : "";
@@ -129,9 +136,19 @@ export default function ChatbotPublishPage() {
             {d.waiting_review > 0 && (
               <p className="mt-3 rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-900">{d.waiting_review} {d.waiting_review === 1 ? "change is" : "changes are"} still in <Link href={`/${bot}/chatbot/review`} className="underline">Chatbot review</Link> and {d.waiting_review === 1 ? "isn't" : "aren't"} included.</p>
             )}
+            {g && g.required && d.changes.length > 0 && (
+              <Link href={`/${bot}/chatbot/checks`} className={cn("mt-4 flex items-start gap-2 rounded-lg px-3 py-2 text-xs", g.ok ? "bg-emerald-50 text-emerald-900" : "bg-amber-50 text-amber-900")}>
+                {g.ok ? <ShieldCheck className="mt-0.5 size-3.5 shrink-0" /> : <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />}
+                <span><b>Release check:</b> {g.message} <span className="underline">{g.ok ? "See the check" : "Open the release check"}</span></span>
+              </Link>
+            )}
             <textarea className="mt-4 h-20 w-full resize-none rounded-[10px] border border-line px-3 py-2 text-[13px] outline-none placeholder:text-neutral-400 focus:border-neutral-400" placeholder="What is in this version? (optional)" value={note} onChange={(e) => setNote(e.target.value)} />
-            <Button variant="primary" className="mt-3 w-full" busy={busy} disabled={!admin || d.changes.length === 0} onClick={publish}>
-              <Rocket className="size-4" /> {d.changes.length === 0 ? "Nothing new to publish" : `Publish version ${d.next_version}`}
+            {blocked && admin && d.changes.length > 0 && (
+              <textarea className="mt-2 h-16 w-full resize-none rounded-[10px] border border-amber-300 px-3 py-2 text-[13px] outline-none placeholder:text-neutral-400 focus:border-amber-500"
+                placeholder="To publish anyway: why? (at least 10 characters, kept in History)" value={override} onChange={(e) => setOverride(e.target.value)} />
+            )}
+            <Button variant="primary" className="mt-3 w-full" busy={busy} disabled={!admin || d.changes.length === 0 || (blocked && override.trim().length < 10)} onClick={publish}>
+              <Rocket className="size-4" /> {d.changes.length === 0 ? "Nothing new to publish" : blocked ? `Publish version ${d.next_version} anyway` : `Publish version ${d.next_version}`}
             </Button>
             <p className="mt-2 text-center text-xs text-muted">{admin ? "Creates a permanent, read-only version." : "Only admins can publish."}</p>
           </Card>

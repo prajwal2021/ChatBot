@@ -1,0 +1,174 @@
+"""Release check: test questions answered with the draft and the live chatbot KB, judged, compared; publishing waits
+for a passing check unless an admin gives a reason."""
+from __future__ import annotations
+
+import re
+from io import BytesIO
+
+import pytest
+from conftest import needs_db
+from test_chatbot_kb import _publish_change, kb  # noqa: F401  (the fixture)
+
+pytestmark = needs_db
+
+
+@pytest.fixture()
+def gate(kb, monkeypatch):  # noqa: F811
+    from docx import Document
+
+    from app import ai
+    from app import gate as g
+
+    monkeypatch.setattr(g, "configured", lambda: True)
+    monkeypatch.setattr(g, "REQUIRED", True)
+    calls = {"loads": 0, "asks": 0}
+
+    def load_kb(bot, doc):
+        calls["loads"] += 1
+        return g.fingerprint(doc)
+
+    def ask(bot, doc, key, question):
+        calls["asks"] += 1
+        text = " ".join(p.text for p in Document(BytesIO(doc)).paragraphs)
+        days = re.search(r"No refunds after (\d+) days", text)
+        if "refund" in question.lower() and days:
+            return {"answer": f"Refunds can't be made after {days.group(1)} days.", "answered": True, "ms": 5}
+        return {"answer": "The available information does not specify that.", "answered": False, "ms": 5}
+
+    def judge_ai(system, user, **kw):
+        out = []
+        for block in user.split("\n\n"):
+            qid = int(re.search(r"id: (\d+)", block).group(1))
+            ref = re.search(r"reference: (.*)", block).group(1)
+            new = re.search(r"new answer: (.*)", block).group(1)
+            out.append({"id": qid, "pass": set(re.findall(r"\d+", ref)) <= set(re.findall(r"\d+", new)), "reason": "facts compared"})
+        return {"results": out}
+
+    monkeypatch.setattr(g, "load_kb", load_kb)
+    monkeypatch.setattr(g, "ask", ask)
+    monkeypatch.setattr(ai, "ask_json", judge_ai)
+    return g, calls
+
+
+def _client(env):
+    from fastapi.testclient import TestClient
+
+    from app.db import get_db
+    from app.main import app
+    from app.models import User
+    from app.users import current_user
+
+    app.dependency_overrides[get_db] = lambda: env[0]
+    app.dependency_overrides[current_user] = lambda: User(id=1, name="Admin", password_hash="x", is_admin=True)
+    return TestClient(app), app
+
+
+def test_check_blocks_a_worse_draft_until_accepted(kb, gate, env):  # noqa: F811
+    g, _ = gate
+    s, bot, cb = kb["s"], kb["bot"], kb["cb"]
+    from app.models import Activity, CbEntry
+
+    with pytest.raises(g.GateError, match="test questions"):
+        g.start(s, bot, "Admin", background=False)
+    cb.publish_version(s, bot, "v1", "Pat")
+    c, app = _client(env)
+    base = "/api/chatbots/k12/release-check"
+    try:
+        r = c.post(f"{base}/questions", json={"question": "How late can I get a refund?", "reference": "No refunds after 30 days."})
+        assert r.status_code == 200
+        assert c.post(f"{base}/questions", json={"question": "What's the weather on campus?", "expect": "decline"}).status_code == 200
+        assert c.post(f"{base}/questions", json={"question": "No reference given"}).status_code == 400
+        assert c.get(base).json()["ok"] is True                       # nothing changed since v1
+
+        _publish_change(kb, kb["art"], "Refund Policy", kb["art"].content.replace("30 days", "14 days"))
+        cb.approve(s, s.query(CbEntry).filter_by(sn_article_id=kb["art"].id).one(), "Sam")
+        st = c.get(base).json()
+        assert (st["ok"], st["changed"], st["message"]) == (False, True, "This draft hasn't been checked yet.")
+        assert c.post("/api/chatbots/k12/chatbot/publish", json={"note": "v2"}).status_code == 409
+
+        live, draft = g.start(s, bot, "Admin", background=False)    # the live version first: it is the baseline
+        s.expire_all()
+        assert (live.target, live.status, live.passed, live.total) == ("live", "done", 2, 2)
+        assert (draft.target, draft.status, draft.baseline_id, draft.regressions) == ("draft", "done", live.id, 1)
+        st = c.get(base).json()
+        assert st["ok"] is False and "1 answer that was right" in st["message"]
+
+        # the change was intended: its new answer becomes the reference, and the draft passes
+        bad = next(x for x in draft.results if x["pass"] is False)
+        r = c.post(f"{base}/runs/{draft.id}/accept/{bad['qid']}").json()
+        assert r["regressions"] == 0
+        assert c.get(base).json()["ok"] is True
+        assert c.post("/api/chatbots/k12/chatbot/publish", json={"note": "v2"}).json()["number"] == 2
+
+        # the published draft is the next baseline: a later check runs only the new draft
+        _publish_change(kb, kb["art"], "Refund Policy", kb["art"].content.replace("14 days", "7 days"))
+        cb.approve(s, s.query(CbEntry).filter_by(sn_article_id=kb["art"].id).one(), "Sam")
+        runs = g.start(s, bot, "Admin", background=False)
+        assert [r.target for r in runs] == ["draft"] and runs[0].baseline_id == draft.id
+        s.expire_all()
+        assert (runs[0].status, runs[0].regressions) == ("done", 1)                 # 14 → 7 days: wrong against the accepted answer
+
+        # an admin can publish anyway, with a reason that is logged
+        assert c.post("/api/chatbots/k12/chatbot/publish", json={"note": "v3", "override": "short"}).status_code == 409
+        r = c.post("/api/chatbots/k12/chatbot/publish", json={"note": "v3", "override": "Refund deadline changed by policy"})
+        assert r.status_code == 200
+        assert s.query(Activity).filter_by(action="published_unchecked").count() == 1
+    finally:
+        app.dependency_overrides.clear()
+
+
+def test_not_required_without_questions_or_setup(kb, gate, env, monkeypatch):  # noqa: F811
+    g, _ = gate
+    s, bot = kb["s"], kb["bot"]
+    assert g.required(s, bot) is False                                 # no test questions yet
+    monkeypatch.setattr(g, "configured", lambda: False)
+    with pytest.raises(g.GateError, match="isn't set up"):
+        g.start(s, bot, "Admin", background=False)
+
+
+def test_judge_decides_clear_cases_without_the_ai(gate):
+    g, _ = gate
+    got = g.judge([
+        {"qid": 1, "expect": "answer", "answered": False, "question": "q", "reference": "r", "answer": "I don't know"},
+        {"qid": 2, "expect": "decline", "answered": False, "question": "q", "reference": "", "answer": "Can't help"},
+        {"qid": 3, "expect": "answer", "answered": None, "question": "q", "reference": "r", "answer": "", "error": "Not answered: timeout"},
+    ])
+    assert got == {1: (False, "Said it couldn't answer."), 2: (True, "Declined, as expected."), 3: (None, "Not answered: timeout")}
+
+
+def test_seed_picks_common_subjects_and_declines(kb, monkeypatch):  # noqa: F811
+    import numpy as np
+
+    from app import gate as g
+    from app import personal
+
+    s, bot = kb["s"], kb["bot"]
+    monkeypatch.setattr(personal, "embed", lambda texts: [np.array([("refund" in t.lower()) * 1.0, ("parking" in t.lower()) * 1.0, 0.1]) for t in texts])
+    rows = [{"question": "How do refunds work here?", "answer": "Refunds within 30 days.", "answered": True, "ok": True, "asked_at": "2026-12-01"},
+            {"question": "When will my refund arrive?", "answer": "Within 30 days.", "answered": True, "ok": True, "asked_at": "2026-12-03"},
+            {"question": "Where is parking on campus?", "answer": "Lot C.", "answered": True, "ok": True, "asked_at": "2026-12-02"},
+            {"question": "What is the weather today?", "answer": "I can't help with that.", "answered": False, "ok": True, "asked_at": "2026-12-02"},
+            {"question": "Bad answer one here", "answer": "x", "answered": True, "ok": False, "asked_at": "2026-12-02"}]
+    got = g.seed(s, bot, rows, "Setup", size=3, declines=1)
+    assert got == {"added": 3, "answer": 2, "decline": 1}
+    qs = {q.question: (q.expect, q.reference) for q in g.questions(s, bot)}
+    assert qs["When will my refund arrive?"] == ("answer", "Within 30 days.")       # the newest of the biggest subject
+    assert qs["What is the weather today?"] == ("decline", "")
+    assert "Bad answer one here" not in qs
+
+
+def test_what_could_not_be_checked_blocks(gate):
+    g, _ = gate
+    assert [g.unclear(x) for x in (
+        {"pass": False, "was": True}, {"pass": False, "was": False}, {"pass": False, "was": None},
+        {"pass": None, "was": True}, {"pass": None, "was": None}, {"pass": None, "was": False}, {"pass": True, "was": None},
+    )] == [False, False, True, True, True, False, False]
+
+
+def test_seed_skips_personal_details():
+    from app.gate_pick import pick
+    rows = [{"question": f"Please email me at {e}", "answer": "ok", "answered": True, "ok": True} for e in ("pat@ttu.edu",)]
+    rows += [{"question": "My student ID is R11223344 what now", "answer": "ok", "answered": True, "ok": True},
+             {"question": "Call me at 806-555-1234 about refunds", "answer": "ok", "answered": True, "ok": True},
+             {"question": "How do refunds work here?", "answer": "ok", "answered": True, "ok": True}]
+    assert [r["question"] for r, _ in pick(rows, lambda t: None, size=5, declines=0)] == ["How do refunds work here?"]

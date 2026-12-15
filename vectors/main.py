@@ -1669,6 +1669,90 @@ def feedback(req: FeedbackRequest):
     return {"status": "updated"}
 
 
+# ── Release check ──────────────────────────────────────────────────────────────
+# KB Curation checks a KB version before it is published: it sends the version's Word document here, then asks the
+# test questions against it. The answers come from the same code and model as a live full-KB answer, but the document
+# is only held in memory: the live index, sessions, logs and traces are not touched. Guarded by the feed token.
+
+_GATE_KBS: dict[str, list[dict]] = {}          # sha256 of a candidate document → its passages (the last few kept)
+_GATE_KEEP = 4
+
+
+def _gate_auth(token: str) -> None:
+    if not KB_CURATION_FEED_TOKEN or not hmac.compare_digest(token or "", KB_CURATION_FEED_TOKEN):
+        raise HTTPException(status_code=401, detail="Wrong or missing feed token")
+
+
+def _gate_agent(agent_name: str) -> str:
+    agent = canonical_agent_id(agent_name)
+    if agent not in AGENTS:
+        raise HTTPException(status_code=404, detail=f"No agent {agent_name}")
+    return agent
+
+
+def gate_passages(data: bytes, filename: str) -> list[dict]:
+    """A KB document as the passages a full-KB answer is given: the same reading and cutting as ingestion, no index."""
+    from ingest import _split_chunk_images, chunk_text_with_sections, extract_docx_rich, extract_text_from_bytes
+    if filename.lower().endswith(".docx"):
+        text, _ = extract_docx_rich(data, "release_check", extract_images=False)
+    else:
+        text = extract_text_from_bytes(data, filename)
+    raw, sections = chunk_text_with_sections(text)
+    out = []
+    for i, r in enumerate(raw):
+        clean, _ = _split_chunk_images(r)
+        out.append({"text": clean, "source": filename, "chunk_index": i, "section": sections[i] if i < len(sections) else "",
+                    "score": 1.0, "image_ids": []})
+    return out
+
+
+@app.post("/release-check/{agent_name}/kb")
+async def release_check_kb(agent_name: str, request: Request, filename: str = "document.docx",
+                           x_feed_token: str = Header(default="")):
+    """Load a candidate KB document (the request body). Returns its key for /answer."""
+    _gate_auth(x_feed_token)
+    _gate_agent(agent_name)
+    data = await request.body()
+    if not data:
+        raise HTTPException(status_code=400, detail="Send the document as the request body")
+    key = hashlib.sha256(data).hexdigest()
+    if key not in _GATE_KBS:
+        passages = await asyncio.to_thread(gate_passages, data, filename)
+        _GATE_KBS[key] = passages
+        while len(_GATE_KBS) > _GATE_KEEP:
+            _GATE_KBS.pop(next(iter(_GATE_KBS)))
+    return {"kb": key, "passages": len(_GATE_KBS[key]), "chars": sum(len(p["text"]) for p in _GATE_KBS[key])}
+
+
+class ReleaseCheckIn(BaseModel):
+    kb: str = Field(min_length=64, max_length=64)
+    question: str = Field(min_length=1, max_length=4000)
+
+
+@app.post("/release-check/{agent_name}/answer")
+async def release_check_answer(agent_name: str, req: ReleaseCheckIn, x_feed_token: str = Header(default="")):
+    """One test question answered from a loaded candidate KB, the way the live full-KB path answers it."""
+    _gate_auth(x_feed_token)
+    agent = _gate_agent(agent_name)
+    passages = _GATE_KBS.get(req.kb)
+    if passages is None:
+        raise HTTPException(status_code=404, detail="KB not loaded (send it to /kb again)")
+    set_agent(agent)            # the same model choice (and usage records) as this agent's live answers
+    started = time.monotonic()
+    answer = ""
+    async for piece in stream_answer(req.question, passages, guardrails=AGENTS[agent].get("guardrails", ""), history=[],
+                                     models=[full_kb_context_model()], verify=False, evidence_in_system=True):
+        answer += piece
+    failed = _is_llm_failure(answer)
+    ev = None
+    if not failed:
+        text = "\n".join(p["text"] for p in passages)
+        ev = await asyncio.to_thread(evaluate_response, req.question, answer, None, False, context_text=text)
+    return {"answer": answer, "failed": failed, "answered": (ev or {}).get("answered"),
+            "flags": (ev or {}).get("triggered_flags") or [], "model": full_kb_context_model(),
+            "ms": int((time.monotonic() - started) * 1000)}
+
+
 # ── Chat ───────────────────────────────────────────────────────────────────────
 
 _NO_INFO_PHRASES = [
