@@ -36,6 +36,9 @@ export type TimeEntry = { id: number; user: string; minutes: number; day: string
 export type Change = { id: number; what: string; actor: string; before: Record<string, unknown>; after: Record<string, unknown>; undone: boolean; created_at: string; can_undo: boolean };
 
 export type IssueFull = Issue & {
+  signal: { id: number; title: string; kb: string | null; kb_name: string; questions: number; last_asked_at: string | null; verified: boolean;
+    article: { id: number; number: string | null; title: string; stage: string; kb: string; in_chatbot: boolean } | null;
+    recheck: { at: string; fixed: number; total: number; judged: number } | null } | null;
   project: { id: number; key: string; name: string; board: string }; can_edit: boolean; can_admin: boolean;
   sprint: Sprint | null; parent: Issue | null; epic: Issue | null; subtasks: Issue[]; children: Issue[];
   blocked_by: Issue[]; blocks: Issue[]; comments: Comment[]; time: TimeEntry[]; time_total: number; history: Change[];

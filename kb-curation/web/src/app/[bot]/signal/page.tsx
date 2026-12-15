@@ -1,7 +1,7 @@
 "use client";
-import { CircleCheck, ClipboardList, ExternalLink, Merge, Pencil, Phone, Radar, RefreshCw, RotateCcw, XCircle, MessageSquare } from "lucide-react";
+import { CircleCheck, ClipboardList, ExternalLink, FilePlus2, FileText, Merge, Pencil, Phone, Radar, RefreshCw, RotateCcw, Unlink, XCircle, MessageSquare } from "lucide-react";
 import Link from "next/link";
-import { Suspense, useState } from "react";
+import { Suspense, useEffect, useState } from "react";
 import { useBot } from "@/components/shell";
 import { Badge, Button, Card, Drawer, Empty, ErrorNote, inputCls, Label, Loading, Modal, Page, PageHeader, Tabs, useToast, type Tone } from "@/components/ui";
 import { api, useApi } from "@/lib/api";
@@ -10,11 +10,17 @@ import { ago, cn, dateTime, plural } from "@/lib/utils";
 
 type Issue = { id: number; key: string; status: string; status_label: string; done: boolean; done_at: string | null; title: string };
 type Topic = {
-  id: number; title: string; summary: string; status: "open" | "filed" | "resolved" | "dismissed"; count: number; recent: number;
+  id: number; chatbot_id: number | null; title: string; summary: string; status: "open" | "filed" | "resolved" | "dismissed"; count: number; recent: number;
   last_asked_at: string | null; first_asked_at: string | null; kinds: Record<string, number>; channels: Record<string, number>;
   gap: number; issue: Issue | null; asked_after_resolved: number; filed_by: string | null; filed_at: string | null;
   dismissed_by: string | null; dismissed_reason: string; sample: string;
+  article: Article | null; recheck: Recheck | null; verified: boolean; rechecking: boolean;
 };
+type Article = { id: number; number: string | null; title: string; status: string; stage: string; waiting: boolean; kb: string; in_chatbot: boolean; chatbot_note: string };
+type Recheck = { at: string; by: string; chatbot_version: number | null; total: number; fixed: number; judged: number;
+  results: { question: string; answer: string; verdict: "answered" | "partly" | "not" | null; reason: string }[] };
+type Candidates = { articles: { id: number; number: string | null; title: string; status: string }[]; categories: { id: number; path: string }[]; suggested_answer: string };
+const VERDICT: Record<string, { label: string; tone: Tone }> = { answered: { label: "Answered", tone: "green" }, partly: { label: "Partly", tone: "amber" }, not: { label: "Not answered", tone: "orange" } };
 type Item = {
   id: number; question: string; answer: string; agent: string; channel: string; asked_at: string | null; failure_type: string;
   failure_label: string; root_cause: string; suggested_answer: string; pinned: boolean;
@@ -176,11 +182,13 @@ function TopicDrawer({ id, onClose, onChanged, topics }: { id: number; onClose: 
           {t!.status === "dismissed" && <Card className="px-4 py-2.5 text-[13px]">Dismissed by {t!.dismissed_by}{t!.dismissed_reason ? `: ${t!.dismissed_reason}` : ""}. New questions on this subject still come here.</Card>}
           {t!.status === "resolved" && (
             <Card className="px-4 py-2.5 text-[13px]">
-              {t!.issue?.key} is done. {t!.asked_after_resolved > 0
+              {t!.issue?.done ? `${t!.issue.key} is done.` : "The chatbot now answers every question that was asked again."} {t!.asked_after_resolved > 0
                 ? <span className="text-orange-700">{plural(t!.asked_after_resolved, "question")} came in after that: check the KB really answers it now.</span>
                 : "No one has asked since."}
             </Card>
           )}
+
+          {t!.chatbot_id !== null && <FixCard topic={t!} onChanged={() => { d.reload(); onChanged(); }} />}
 
           <div>
             <div className="mb-2 text-[13px] font-medium text-neutral-700">What people asked</div>
@@ -214,6 +222,101 @@ function TopicDrawer({ id, onClose, onChanged, topics }: { id: number; onClose: 
       {dismissing && <ReasonModal onClose={() => setDismissing(false)} onSave={(reason) => { setDismissing(false); act(`/api/signal/topics/${id}/status`, { status: "dismissed", reason }, "Dismissed"); }} />}
       {renaming && t && <RenameModal title={t.title} onClose={() => setRenaming(false)} onSave={(title) => { setRenaming(false); act(`/api/signal/topics/${id}/rename`, { title }, "Renamed"); }} />}
     </Drawer>
+  );
+}
+
+/** The fix in the knowledge base: which article should answer the topic, a draft from the suggested answer, and what
+ *  the live chatbot says when the topic's questions are asked again. */
+function FixCard({ topic: t, onChanged }: { topic: Topic; onChanged: () => void }) {
+  const toast = useToast();
+  const [q, setQ] = useState("");
+  const [cat, setCat] = useState<number | null>(null);
+  const [busy, setBusy] = useState("");
+  const c = useApi<Candidates>(t.article ? null : `/api/signal/topics/${t.id}/articles?q=${encodeURIComponent(q)}`);
+  const sug = useApi<Candidates>(t.article ? `/api/signal/topics/${t.id}/articles` : null);
+  useEffect(() => {
+    if (!t.rechecking) return;
+    const h = setInterval(onChanged, 5000);
+    return () => clearInterval(h);
+  }, [t.rechecking, onChanged]);
+  const run = async (what: string, path: string, body: unknown, done: string) => {
+    setBusy(what);
+    try { await api(path, { body }); onChanged(); toast(done); }
+    catch (e) { toast(e instanceof Error ? e.message : "Couldn't do that", true); }
+    finally { setBusy(""); }
+  };
+  const a = t.article;
+  const r = t.recheck;
+  return (
+    <Card className="space-y-3 px-4 py-3">
+      <div className="text-[13px] font-medium text-neutral-700">The fix in the knowledge base</div>
+      {a ? (
+        <>
+          <div className="flex flex-wrap items-center gap-2 text-[13px]">
+            <FileText className="size-3.5 text-neutral-500" />
+            <Link href={`/${a.kb}/servicenow/article/${a.id}`} className="font-medium text-brand hover:underline">{a.number ? `${a.number} · ` : ""}{a.title}</Link>
+            <Badge tone={a.status === "published" && !a.waiting ? "green" : "amber"}>{a.stage}</Badge>
+            <Badge tone={a.in_chatbot ? "green" : "neutral"}>{a.in_chatbot ? "In the chatbot" : "Not in the chatbot yet"}</Badge>
+          </div>
+          <p className="text-xs text-neutral-500">{a.chatbot_note}</p>
+          <div className="flex flex-wrap gap-2">
+            {!!sug.data?.suggested_answer && !a.waiting && a.status === "published" && (
+              <Button size="sm" busy={busy === "draft"} onClick={() => run("draft", `/api/signal/topics/${t.id}/draft`, {}, "Added to the article as a draft change")}>
+                <FilePlus2 className="size-3.5" /> Add the suggested answer as a draft change</Button>)}
+            <Button size="sm" busy={busy === "ask" || t.rechecking} onClick={() => run("ask", `/api/signal/topics/${t.id}/recheck`, {}, "Asking the chatbot. This takes a minute.")}>
+              <RefreshCw className="size-3.5" /> {t.rechecking ? "Asking the chatbot…" : "Ask the chatbot again"}</Button>
+            <Button size="sm" onClick={() => run("unlink", `/api/signal/topics/${t.id}/article`, { article_id: null }, "Article removed from the topic")}><Unlink className="size-3.5" /> Not this article</Button>
+          </div>
+        </>
+      ) : (
+        <>
+          <input className={inputCls} value={q} onChange={(e) => setQ(e.target.value)} placeholder="Find the article that should answer this (title or KB number)" />
+          {c.data && c.data.articles.length > 0 && (
+            <div className="divide-y divide-line rounded-lg border border-line">
+              {c.data.articles.map((x) => (
+                <div key={x.id} className="flex items-center gap-2 px-3 py-2 text-[13px]">
+                  <div className="min-w-0 flex-1 truncate">{x.number ? <span className="text-neutral-500">{x.number} · </span> : null}{x.title}</div>
+                  <Badge tone={x.status === "published" ? "green" : "neutral"}>{x.status.replace("_", " ")}</Badge>
+                  <Button size="sm" busy={busy === `use-${x.id}`} onClick={() => run(`use-${x.id}`, `/api/signal/topics/${t.id}/article`, { article_id: x.id }, "Article tied to the topic")}>Use this</Button>
+                </div>
+              ))}
+            </div>
+          )}
+          {c.data && c.data.articles.length === 0 && <p className="text-xs text-neutral-500">No article looks like it covers this.</p>}
+          {c.data && (
+            <div className="flex flex-wrap items-center gap-2">
+              <select className={cn(inputCls, "h-8 w-auto max-w-64 py-0 text-[13px]")} value={cat ?? ""} onChange={(e) => setCat(e.target.value ? Number(e.target.value) : null)} aria-label="Category for the new article">
+                <option value="">Category for a new article…</option>
+                {c.data.categories.map((x) => <option key={x.id} value={x.id}>{x.path}</option>)}
+              </select>
+              <Button size="sm" variant="primary" disabled={!cat} busy={busy === "draft"} onClick={() => run("draft", `/api/signal/topics/${t.id}/draft`, { category_id: cat }, "Draft article created")}>
+                <FilePlus2 className="size-3.5" /> Draft a new article</Button>
+              <span className="text-xs text-neutral-500">{c.data.suggested_answer ? "Starts from the suggested answer. A person checks and publishes it." : "Starts with the questions; there is no suggested answer."}</span>
+            </div>
+          )}
+        </>
+      )}
+      {r && r.total > 0 && (
+        <div className="border-t border-line pt-3">
+          <div className="mb-2 text-[13px]">
+            <span className={cn("font-medium", t.verified ? "text-emerald-700" : "text-orange-700")}>{r.fixed} of {r.total} answered</span>
+            <span className="text-neutral-500"> when asked again {ago(r.at)} by {r.by}{r.chatbot_version ? ` (chatbot on version ${r.chatbot_version})` : ""}</span>
+          </div>
+          <div className="space-y-1.5">
+            {r.results.map((x, n) => (
+              <details key={n} className="rounded-lg bg-subtle px-3 py-2 text-[13px]">
+                <summary className="flex cursor-pointer items-center gap-2">
+                  <Badge tone={x.verdict ? VERDICT[x.verdict].tone : "neutral"}>{x.verdict ? VERDICT[x.verdict].label : "Not judged"}</Badge>
+                  <span className="min-w-0 flex-1 truncate">{x.question}</span>
+                </summary>
+                {x.reason && <div className="mt-2 text-neutral-600">{x.reason}</div>}
+                {x.answer && <div className="mt-2 whitespace-pre-wrap text-neutral-700">{x.answer}</div>}
+              </details>
+            ))}
+          </div>
+        </div>
+      )}
+    </Card>
   );
 }
 

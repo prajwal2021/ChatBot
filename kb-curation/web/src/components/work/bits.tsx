@@ -301,6 +301,23 @@ export function IssueView({ issueKey, onChanged }: { issueKey: string; onChanged
 
       <div className="mt-5 grid gap-6 lg:grid-cols-[1fr_280px]">
         <div className="min-w-0">
+          {it.signal && (
+            <div className="mb-4 rounded-lg border border-line bg-subtle px-3.5 py-2.5 text-[13px]">
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                <span className="font-semibold">From Signal</span>
+                {it.signal.kb
+                  ? <Link href={`/${it.signal.kb}/signal`} className="text-brand hover:underline">{it.signal.title}</Link>
+                  : <span>{it.signal.title}</span>}
+                <span className="text-muted">· {it.signal.kb_name} · {it.signal.questions} question{it.signal.questions === 1 ? "" : "s"}</span>
+              </div>
+              <div className="mt-1 text-muted">
+                {it.signal.article
+                  ? <>Article: <Link href={`/${it.signal.article.kb}/servicenow/article/${it.signal.article.id}`} className="text-brand hover:underline">{it.signal.article.number ? `${it.signal.article.number} · ` : ""}{it.signal.article.title}</Link> ({it.signal.article.stage}{it.signal.article.in_chatbot ? ", in the chatbot" : ""}). </>
+                  : "No article is tied to the topic yet. "}
+                {it.signal.recheck?.total ? `Asked again: ${it.signal.recheck.fixed} of ${it.signal.recheck.total} answered.` : "The chatbot hasn't been asked again yet."}
+              </div>
+            </div>
+          )}
           <h3 className="mb-1 text-[13px] font-semibold">Description</h3>
           <Inline key={`d-${it.description}`} value={it.description} multiline disabled={!ed} placeholder="Add a description…" onSave={async (v) => { await patch({ description: v }); }} />
 
