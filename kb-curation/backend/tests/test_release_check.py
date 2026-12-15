@@ -201,3 +201,22 @@ def test_seed_skips_personal_details():
              {"question": "Call me at 806-555-1234 about refunds", "answer": "ok", "answered": True, "ok": True},
              {"question": "How do refunds work here?", "answer": "ok", "answered": True, "ok": True}]
     assert [r["question"] for r, _ in pick(rows, lambda t: None, size=5, declines=0)] == ["How do refunds work here?"]
+
+
+def test_second_look_at_answers_that_got_worse(gate, monkeypatch):
+    from app import ai
+    g, _ = gate
+    from app.gate_models import GateRun
+    base = GateRun(status="done", results=[{"qid": 1, "pass": True}, {"qid": 2, "pass": True}, {"qid": 3, "pass": False}])
+    results = [{"qid": 1, "question": "a", "expect": "answer", "reference": "r", "answer": "bad", "pass": False, "reason": "slip"},
+               {"qid": 2, "question": "b", "expect": "answer", "reference": "r", "answer": "bad", "pass": False, "reason": "wrong"},
+               {"qid": 3, "question": "c", "expect": "answer", "reference": "r", "answer": "bad", "pass": False, "reason": "was wrong"}]
+    asked = []
+    monkeypatch.setattr(ai, "ask_json", lambda system, user, **k: {"results": [
+        {"id": int(i), "pass": i == "1", "reason": "ok" if i == "1" else "no"} for i in __import__("re").findall(r"id: (\d+)", user)]})
+    out = g.second_look(results, base, lambda q: (asked.append(q["qid"]) or {**q, "answer": "good", "answered": True}))
+    assert asked == [1, 2]                                    # only what got worse is asked again
+    by = {x["qid"]: x for x in out}
+    assert by[1]["pass"] is True and by[1]["varies"] and by[1]["first_answer"] == "bad"
+    assert by[2]["pass"] is False and by[2]["asked_twice"]
+    assert by[3]["pass"] is False and "asked_twice" not in by[3]
