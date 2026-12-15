@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { Suspense, useState } from "react";
 import { api, useApi } from "@/lib/api";
-import type { SnArticle, SnArticleDetail } from "@/lib/sn";
+import { HEALTH_LABEL, type SnArticle, type SnArticleDetail, type SnHealthReport } from "@/lib/sn";
 import { useBot } from "@/components/shell";
 import { Rich } from "@/components/rich";
 import { useTrySubject } from "@/components/try-chat";
@@ -55,6 +55,12 @@ function Inner() {
   const queue = useApi<{ articles: SnArticle[] }>(fromTodo ? queueUrl : null);
   const flagList = useApi<string[]>(`/api/chatbots/${bot}/servicenow/flags`);
   const visitors = useApi<{ views: number; helpful: number; not_helpful: number; total: number; open: number; shown: boolean; ticked: boolean; site_on: boolean; why_not: string | null }>(`/api/chatbots/${bot}/feedback-summary/${id}`);
+  const care = useApi<SnHealthReport>(a && a.health ? `/api/chatbots/${bot}/servicenow/health` : null);
+  const saveCare = async (body: { owner_id?: number | null; review_due?: string | null }) => {
+    if (!a) return;
+    try { setData(await api<SnArticleDetail>(`/api/servicenow/articles/${a.id}/care`, { method: "PATCH", body })); }
+    catch (e) { toast(e instanceof Error ? e.message : "Couldn't save that", true); }
+  };
   const [view, setView] = useState<View>("changes");
   const [note, setNote] = useState("");
   const [noting, setNoting] = useState(false);
@@ -222,6 +228,29 @@ function Inner() {
               <div className="flex flex-wrap gap-1">{a.keywords.map((k) => <span key={k} className="rounded-md bg-sky-50 px-1.5 py-0.5 text-xs text-sky-900">{k}</span>)}</div>
             </Field>
           )}
+          {a.health && (
+            <Field label="Health">
+              <div className="flex items-center gap-2">
+                <Badge tone={a.health.level === "good" ? "green" : a.health.level === "watch" ? "amber" : "orange"}>{HEALTH_LABEL[a.health.level]}</Badge>
+                <span className="tabular-nums text-muted">{a.health.score} of 100</span>
+              </div>
+              {a.health.reasons.length > 0
+                ? <ul className="mt-1.5 list-disc space-y-0.5 pl-4 text-neutral-700">{a.health.reasons.map((r) => <li key={r}>{r}</li>)}</ul>
+                : <p className="mt-1 text-muted">Nothing known to be wrong.</p>}
+            </Field>
+          )}
+          <Field label="Owner">
+            <select className={cn(inputCls, "h-8 text-[13px]")} aria-label="Owner" value={a.owner_id ?? ""}
+              onChange={(e) => saveCare({ owner_id: e.target.value ? Number(e.target.value) : null })}>
+              <option value="">Nobody yet</option>
+              {a.owner_id && !care.data?.people.some((p) => p.id === a.owner_id) && <option value={a.owner_id}>{a.owner}</option>}
+              {care.data?.people.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+            </select>
+          </Field>
+          <Field label="Review by">
+            <input type="date" className={cn(inputCls, "h-8 text-[13px]")} aria-label="Review by" value={a.review_due ?? ""}
+              onChange={(e) => saveCare({ review_due: e.target.value || null })} />
+          </Field>
           <Field label="Release">{a.in_release ? `In the last release: version ${a.in_release}` : "Not in the last release"}</Field>
           <Field label="Category">{a.category ?? "No category"}</Field>
           <Field label="Kept up to date by">
