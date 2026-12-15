@@ -196,12 +196,14 @@ function ResultCard({ x, onAccept }: { x: GateResult; onAccept?: () => void }) {
           {x.was === false && x.pass === true && <Badge tone="blue">Fixed</Badge>}
           {x.expect === "decline" && <Badge tone="outline">Should decline</Badge>}
           {x.accepted && <Badge tone="green">Accepted</Badge>}
+          {x.varies && <Badge tone="outline">Varies</Badge>}
         </div>
       </div>
       <details className="mt-2 text-[13px]">
         <summary className="cursor-pointer text-xs font-medium text-neutral-600">Answer{x.expect === "answer" ? " and reference" : ""}</summary>
         <p className="mt-2 text-[11px] font-medium uppercase tracking-wider text-muted">Answer with this version</p>
         <p className="whitespace-pre-wrap">{x.answer || x.error || "—"}</p>
+        {x.varies && x.first_answer && <><p className="mt-3 text-[11px] font-medium uppercase tracking-wider text-muted">First answer (failed)</p><p className="whitespace-pre-wrap text-neutral-600">{x.first_answer}</p></>}
         {x.expect === "answer" && <><p className="mt-3 text-[11px] font-medium uppercase tracking-wider text-muted">Reference</p><p className="whitespace-pre-wrap text-neutral-600">{x.reference}</p></>}
         {onAccept && <Button size="sm" className="mt-3" onClick={onAccept}>Use this answer as the reference</Button>}
       </details>

@@ -232,14 +232,40 @@ def _execute(run_id: int, doc: bytes) -> None:
                     if run.done % 5 == 0:
                         db.commit()
             verdicts = judge(rows)
-            run.results = [{**r, "pass": verdicts[r["qid"]][0], "reason": verdicts[r["qid"]][1]} for r in rows]
-            _tally(run, db.get(GateRun, run.baseline_id) if run.baseline_id else None)
+            base = db.get(GateRun, run.baseline_id) if run.baseline_id else None
+            run.results = second_look([{**r, "pass": verdicts[r["qid"]][0], "reason": verdicts[r["qid"]][1]} for r in rows],
+                                      base, one)
+            _tally(run, base)
             run.status = "done"
         except Exception as e:
             log.exception("release check %s failed", run_id)
             run.status, run.error = "failed", str(e)[:500]
         run.finished_at = now()
         db.commit()
+
+
+def second_look(results: list[dict], base: GateRun | None, ask_again) -> list[dict]:
+    """The chatbot's answers vary from one asking to the next (one run: 2 of 47 K-12 answers slipped a fact the KB
+    has right). An answer that passed on the baseline and fails now is asked once more: if the second answer passes,
+    it counts as a pass marked "varies"; if it fails again, the KB version really made it worse."""
+    before = {x["qid"]: x.get("pass") for x in (base.results or [])} if base and base.status == "done" else {}
+    again = [x for x in results if before.get(x["qid"]) is True and x.get("pass") is False]
+    if not again:
+        return results
+    rows = [ask_again({k: x[k] for k in ("qid", "question", "expect", "reference")}) for x in again]
+    verdicts = judge(rows)
+    second = {r["qid"]: (r, verdicts[r["qid"]]) for r in rows}
+    out = []
+    for x in results:
+        if x["qid"] in second:
+            r, (ok, why) = second[x["qid"]]
+            if ok:
+                x = {**x, "pass": True, "varies": True, "first_answer": x.get("answer"), "first_reason": x.get("reason"),
+                     "answer": r.get("answer") or "", "reason": f"Passed when asked again (answers to this vary). {why}".strip()}
+            else:
+                x = {**x, "reason": f"{x.get('reason') or ''} Asked again: still wrong. {why}".strip(), "asked_twice": True}
+        out.append(x)
+    return out
 
 
 def _work(bot_id: int, jobs: list[tuple[int, bytes]]) -> None:

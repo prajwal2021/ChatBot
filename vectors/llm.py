@@ -358,6 +358,13 @@ SAFETY RULES:
 - State each rule, deadline, and timeframe exactly as the evidence gives it. Do
   not add, chain, or infer relationships between separate timeframes, and do not
   add statements the evidence does not make in order to support a conclusion.
+- When the question assumes a detail (a time, date, fee, number, form or office
+  name) that the evidence does not state, do not confirm it or repeat it as fact:
+  say the official information doesn't specify it, then give what the evidence
+  does say. Agreeing with a premise is a claim like any other.
+- Never name a form, office, portal, or tool for a purpose the evidence does not
+  give it. A form for one direction of a request (for example, switching to
+  online) is not a form for the other direction.
 - Only include a URL or link if it appears verbatim in the evidence or agent
   rules. Never construct, guess, complete, or alter a URL; if no exact link is
   available, omit the link.

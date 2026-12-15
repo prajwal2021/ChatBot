@@ -234,6 +234,8 @@ def log_interaction(
             "tokens_used": response_result.get("tokens_used", 0),
             "llm_latency_ms": response_result.get("llm_latency_ms", 0),
             "total_latency_ms": response_result.get("total_latency_ms", 0),
+            "ttft_ms": response_result.get("ttft_ms"),          # time to the first words the visitor saw
+            "cache_hit": bool(response_result.get("cache_hit")),  # served from the answer cache
             "fallback_triggered": response_result.get("fallback_triggered", False),
             "source": response_result.get("source", "llm"),
         },
