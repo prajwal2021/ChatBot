@@ -235,6 +235,11 @@ def test_topic_to_draft_article_and_asked_again(sig, monkeypatch):
     s.expire_all()
     got = c.get(f"/api/signal/topics/{t['id']}").json()["topic"]
     assert got["verified"] is True and got["status"] == "resolved"                   # fixed, with the issue still open
+    from app.gate_models import GateQuestion                                         # and the release check keeps asking them
+    qs = s.query(GateQuestion).order_by(GateQuestion.id).all()
+    assert [(q.question, q.source) for q in qs] == [("ACT testing dates?", "Signal"), ("When is the SAT this spring?", "Signal")] or \
+        sorted(q.question for q in qs) == ["ACT testing dates?", "When is the SAT this spring?"]
+    assert all(q.reference and q.expect == "answer" for q in qs)
 
     # the automatic check waits for a publish that is newer than the last check and has reached the chatbot
     topic_row = s.get(signal_api.SignalTopic, t["id"])

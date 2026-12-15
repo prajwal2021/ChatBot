@@ -238,6 +238,7 @@ def recheck(tid: int, by: str) -> dict | None:
         if t is None:
             return None
         t.recheck, t.rechecked_at = out, now()
+        to_release_check(db, t, out)
         from . import notices
         a = db.get(SnArticle, t.article_id) if t.article_id else None
         it = db.get(WorkIssue, t.issue_id) if t.issue_id else None
@@ -252,6 +253,23 @@ def recheck(tid: int, by: str) -> dict | None:
                              f"Signal asked the chatbot this topic's questions again ({by}): {verdict}.")
         db.commit()
     return out
+
+
+def to_release_check(db: Session, t: SignalTopic, out: dict) -> int:
+    """What the chatbot now answers joins the release check's test questions, with that answer as the reference, so a
+    later version can't quietly lose it. Questions already there are left alone."""
+    from .gate_models import GateQuestion
+    have = {" ".join(q.lower().split()) for q in db.scalars(select(GateQuestion.question).where(GateQuestion.chatbot_id == t.chatbot_id))}
+    n = 0
+    for r in out.get("results") or []:
+        key = " ".join((r.get("question") or "").lower().split())
+        if r.get("verdict") != "answered" or not (r.get("answer") or "").strip() or not key or key in have:
+            continue
+        have.add(key)
+        db.add(GateQuestion(chatbot_id=t.chatbot_id, question=r["question"].strip(), expect="answer", reference=r["answer"].strip(),
+                            note=f"From Signal topic “{t.title}”: the chatbot answered this after the fix.", source="Signal", created_by="Signal"))
+        n += 1
+    return n
 
 
 def verified(r: dict | None) -> bool:
