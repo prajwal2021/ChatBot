@@ -1,4 +1,5 @@
 "use client";
+import { NoticeBell } from "@/components/notices";
 import { BookOpenCheck, ChartColumn, Check, ChevronDown, ChevronsUpDown, GitCompareArrows, Globe, History, Info, Link2, ListChecks, LogOut, Plus, Rocket, Settings, UserRound, Users, Bot as BotIcon, ExternalLink, LayoutDashboard, LayoutGrid, LifeBuoy, Lock, MessagesSquare, Orbit, Radar, ShieldCheck, Waypoints } from "lucide-react";
 import Link from "next/link";
 import { useParams, usePathname, useRouter } from "next/navigation";
@@ -174,6 +175,7 @@ export function Shell({ children }: { children: ReactNode }) {
             <ExternalLink className="size-4" strokeWidth={1.8} /> Open the support site
           </Link>
         )}
+        <NoticeBell className="mx-3 mb-0.5" />
         <Link href={`/${bot}/servicenow/how-it-works`} className={cn("mx-3 mb-2 flex h-8 items-center gap-2.5 rounded-lg px-2.5 text-[13px] font-medium", path.endsWith("/how-it-works") ? NAV_ON : NAV_OFF)}>
           <Info className="size-4" strokeWidth={1.8} /> How it works
         </Link>

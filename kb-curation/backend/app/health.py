@@ -152,3 +152,8 @@ def set_care(db: Session, a: SnArticle, actor: str, fields: dict) -> None:
     after = {"owner_id": a.owner_id, "review_due": a.review_due.isoformat() if a.review_due else None}
     if after != before:
         sn.log(db, a, "care_changed", actor, before=before, after=after)
+    if a.owner_id and a.owner_id != before["owner_id"]:
+        from . import notices
+        notices.send(db, [a.owner_id], "owner", f"{actor} made you the owner of {a.number + ' · ' if a.number else ''}{a.title or a.p_title or 'an article'}",
+                     "You hear about visitor comments, Signal topics and re-checks on it.",
+                     f"/{db.get(Chatbot, a.chatbot_id).key}/servicenow/article/{a.id}", skip=notices.named(db, actor))

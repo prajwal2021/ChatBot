@@ -115,6 +115,11 @@ def link_article(tid: int, body: LinkBody, user: User = Depends(current_user), d
             raise HTTPException(404, "Article not found in this knowledge base")
     if t.article_id != body.article_id:
         t.article_id, t.recheck, t.rechecked_at = body.article_id, {}, None
+        if body.article_id is not None and a.owner_id:
+            from . import notices
+            notices.send(db, [a.owner_id], "signal", f"A Signal topic points at your article: {t.title}",
+                         "People asked questions the assistants couldn't answer, and this article should answer them.",
+                         f"/{db.get(Chatbot, a.chatbot_id).key}/signal", skip=user.id)
     db.commit()
     return {"article": article_info(db, t)}
 
@@ -233,6 +238,14 @@ def recheck(tid: int, by: str) -> dict | None:
         if t is None:
             return None
         t.recheck, t.rechecked_at = out, now()
+        from . import notices
+        a = db.get(SnArticle, t.article_id) if t.article_id else None
+        it = db.get(WorkIssue, t.issue_id) if t.issue_id else None
+        bot = db.get(Chatbot, t.chatbot_id)
+        notices.send(db, [a.owner_id if a else None, it.assignee_id if it else None, notices.named(db, t.filed_by)], "recheck",
+                     f"Asked again: {out['fixed']} of {out['total']} answered for “{t.title}”",
+                     "The chatbot now answers every question." if verified(out) else "Some questions still aren't answered. Open the topic to see which.",
+                     f"/{bot.key}/signal" if bot else "", skip=notices.named(db, by))
         if t.issue_id and (it := db.get(WorkIssue, t.issue_id)) and (u := db.scalar(select(User).where(User.is_admin.is_(True)).order_by(User.id).limit(1))):
             verdict = "all answered now" if verified(out) else f"{out['fixed']} of {out['total']} answered"
             core.add_comment(db, core.Ctx(u, origin="app", via="Signal"), it,

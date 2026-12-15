@@ -308,6 +308,12 @@ def _clean(db: Session, ctx: Ctx, p: WorkProject, fields: dict, it: WorkIssue | 
     return out
 
 
+def _tell(db: Session, ctx: Ctx, p: WorkProject, it: WorkIssue, user_ids, kind: str, title: str, body: str = "") -> None:
+    """A notice (the bell) for the people an issue change concerns, never for the one who made it."""
+    from . import notices
+    notices.send(db, user_ids, kind, title, body, f"/work/i/{p.key}-{it.number}", skip=ctx.user.id)
+
+
 def create_issue(db: Session, ctx: Ctx, p: WorkProject, title: str, **fields) -> WorkIssue:
     title = (title or "").strip()[:300]
     if not title:
@@ -325,6 +331,7 @@ def create_issue(db: Session, ctx: Ctx, p: WorkProject, title: str, **fields) ->
     db.flush()
     touch(p)
     record(db, ctx, "issue_created", p.id, {}, {"key": f"{p.key}-{it.number}", "title": it.title, "status": it.status, "type": it.type}, issue_id=it.id)
+    _tell(db, ctx, p, it, [it.assignee_id], "assigned", f"{ctx.actor} assigned you {p.key}-{it.number}: {it.title}")
     return it
 
 
@@ -345,6 +352,10 @@ def edit_issue(db: Session, ctx: Ctx, it: WorkIssue, **fields) -> bool:
     it.updated_at = now()
     touch(p)
     record(db, ctx, "issue_edited", p.id, before, after, issue_id=it.id)
+    if after.get("assignee_id"):
+        _tell(db, ctx, p, it, [it.assignee_id], "assigned", f"{ctx.actor} assigned you {p.key}-{it.number}: {it.title}")
+    if "status" in after and CATEGORY[it.status] == "done":
+        _tell(db, ctx, p, it, [it.reporter_id], "done", f"{p.key}-{it.number} is done: {it.title}")
     return True
 
 
@@ -371,6 +382,8 @@ def add_comment(db: Session, ctx: Ctx, it: WorkIssue, text: str) -> WorkComment:
     db.flush()
     touch(db.get(WorkProject, it.project_id))
     record(db, ctx, "comment_added", it.project_id, {}, {"text": c.text[:200]}, issue_id=it.id, ref_id=c.id)
+    p = db.get(WorkProject, it.project_id)
+    _tell(db, ctx, p, it, [it.assignee_id, it.reporter_id], "comment", f"{ctx.actor} commented on {p.key}-{it.number}: {it.title}", c.text[:400])
     return c
 
 

@@ -1,4 +1,5 @@
 "use client";
+import { NoticeBell } from "@/components/notices";
 import { ArrowLeft, BookOpenCheck, CalendarClock, ChevronDown, FolderKanban, Inbox, KeyRound, LayoutList, ListTodo, LogOut, MessageCircle, Orbit, Plus, Search } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
@@ -121,6 +122,7 @@ function Inner({ children }: { children: ReactNode }) {
               <ArrowLeft className="size-4" strokeWidth={1.8} /> <BookOpenCheck className="size-4" strokeWidth={1.8} /> KB Curation
             </Link>
           )}
+          <NoticeBell className="mx-3 mb-2" />
           <div className="relative border-t border-white/10 p-3" ref={meRef}>
             {meOpen && (
               <div className="rise absolute bottom-full left-3 right-3 z-30 mb-1 rounded-xl border border-line bg-white p-1 text-ink shadow-lg">
