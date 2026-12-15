@@ -56,7 +56,7 @@ function Inner() {
       ) : (
         <Questions bot={bot} qs={qs.data} error={qs.error} reload={() => { qs.reload(); st.reload(); }} />
       )}
-      {openRun && <RunDrawer bot={bot} id={Number(openRun)} onClose={() => setOpenRun("")} onChanged={() => { st.reload(); qs.reload(); }} />}
+      {openRun && <RunDrawer bot={bot} id={Number(openRun)} admin={admin} onClose={() => setOpenRun("")} onChanged={() => { st.reload(); qs.reload(); }} />}
     </Page>
   );
 }
@@ -114,8 +114,18 @@ function RunRow({ r, onOpen }: { r: GateRun; onOpen: () => void }) {
 
 type Filter = "all" | "worse" | "look" | "failing" | "fixed";
 
-function RunDrawer({ bot, id, onClose, onChanged }: { bot: string; id: number; onClose: () => void; onChanged: () => void }) {
+function RunDrawer({ bot, id, admin, onClose, onChanged }: { bot: string; id: number; admin: boolean; onClose: () => void; onChanged: () => void }) {
   const toast = useToast();
+  const [judging, setJudging] = useState(false);
+  const rejudge = async () => {
+    setJudging(true);
+    try {
+      await api(`/api/chatbots/${bot}/release-check/runs/${id}/rejudge`, { method: "POST" });
+      toast("Judged again");
+      run.reload();
+      onChanged();
+    } catch (e) { toast((e as Error).message, true); } finally { setJudging(false); }
+  };
   const run = useApi<GateRun>(`/api/chatbots/${bot}/release-check/runs/${id}`, 5000);
   const [filter, setFilter] = useState<Filter>("all");
   const r = run.data;
@@ -146,6 +156,12 @@ function RunDrawer({ bot, id, onClose, onChanged }: { bot: string; id: number; o
             <Stat n={r.regressions} label="got worse" tone="text-amber-700" />
             <Stat n={r.fixed} label="fixed" tone="text-blue-700" />
           </div>
+          {admin && (
+            <div className="mb-3 flex items-center justify-between gap-3 text-xs text-muted">
+              <span>The AI judges each saved answer against today&apos;s reference. Judging again doesn&apos;t ask the chatbot again.</span>
+              <Button size="sm" busy={judging} onClick={rejudge}>Judge again</Button>
+            </div>
+          )}
           {r.baseline_id == null && r.target === "draft" && <p className="mb-3 text-xs text-muted">There was no check of the live version to compare with, so nothing counts as worse.</p>}
           <Tabs value={filter} onChange={setFilter} className="mb-3" items={[{ value: "all", label: "All", count: results.length }, { value: "worse", label: "Got worse", count: worse.length }, { value: "look", label: "To look at", count: look.length }, { value: "failing", label: "Failing", count: failing.length }, { value: "fixed", label: "Fixed", count: fixed.length }]} />
           <div className="space-y-2">

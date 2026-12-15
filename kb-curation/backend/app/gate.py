@@ -132,16 +132,13 @@ name the fact that is missing or different>"}]}"""
 
 
 def judge(rows: list[dict]) -> dict[int, tuple[bool | None, str]]:
-    """{qid: (pass, reason)}. Clear cases are decided without the AI; the rest go 10 at a time."""
+    """{qid: (pass, reason)}, 10 answers per AI call. Every answer goes to the AI: the chatbot's own "not answered"
+    signal also fires on full answers that say one detail "is not published", so it can't decide a test alone."""
     out: dict[int, tuple[bool | None, str]] = {}
     todo = []
     for r in rows:
         if r.get("error"):
             out[r["qid"]] = (None, r["error"])
-        elif r["expect"] == "answer" and r.get("answered") is False:
-            out[r["qid"]] = (False, "Said it couldn't answer.")
-        elif r["expect"] == "decline" and r.get("answered") is False:
-            out[r["qid"]] = (True, "Declined, as expected.")
         else:
             todo.append(r)
     for i in range(0, len(todo), 10):
@@ -308,6 +305,25 @@ def start(db: Session, bot: Chatbot, who: str, background: bool = True) -> list[
     return [r for r, _ in jobs]
 
 
+def rejudge(db: Session, run: GateRun, who: str) -> GateRun:
+    """Judge a finished check's answers again (the judge changed, or a judging call failed), without asking the
+    chatbot again. Questions accepted by a person keep their verdict; references are today's."""
+    if run.status != "done":
+        raise GateError("Only a finished check can be judged again.")
+    refs = {q.id: q for q in db.scalars(select(GateQuestion).where(GateQuestion.id.in_([x["qid"] for x in run.results or []])))}
+    rows = [{**x, "reference": refs[x["qid"]].reference if x["qid"] in refs else x.get("reference", ""),
+             "expect": refs[x["qid"]].expect if x["qid"] in refs else x.get("expect", "answer")} for x in run.results or []]
+    verdicts = judge([r for r in rows if not r.get("accepted")])
+    run.results = [r if r.get("accepted") else {**r, "pass": verdicts[r["qid"]][0], "reason": verdicts[r["qid"]][1]} for r in rows]
+    _tally(run, db.get(GateRun, run.baseline_id) if run.baseline_id else None)
+    for later in db.scalars(select(GateRun).where(GateRun.baseline_id == run.id, GateRun.status == "done")):
+        _tally(later, run)                       # checks compared with this one see its new verdicts
+    db.add(Activity(chatbot_id=run.chatbot_id, area="chatbot", action="release_check_rejudge", actor=who,
+                    summary=f"Judged release check {run.id} again: {run.passed} of {run.total} pass", detail={"run": run.id}))
+    db.commit()
+    return run
+
+
 def recover() -> None:
     """Checks cut off by a restart are marked failed, so a new one can start."""
     with SessionLocal() as db:
@@ -412,6 +428,11 @@ def get_run(rid: int, bot: Chatbot = Depends(get_bot), db: Session = Depends(get
 @router.post("/api/chatbots/{key}/release-check/runs/{rid}/accept/{qid}")
 def accept_answer(rid: int, qid: int, bot: Chatbot = Depends(get_bot), who: str = Depends(actor), db: Session = Depends(get_db)):
     return run_dict(guard(accept, db, _run(db, bot, rid), qid, who), full=True)
+
+
+@router.post("/api/chatbots/{key}/release-check/runs/{rid}/rejudge")
+def rejudge_run(rid: int, bot: Chatbot = Depends(admin_bot), who: str = Depends(actor), db: Session = Depends(get_db)):
+    return run_dict(guard(rejudge, db, _run(db, bot, rid), who), full=True)
 
 
 @router.get("/api/chatbots/{key}/release-check/questions")
