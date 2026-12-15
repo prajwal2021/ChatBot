@@ -497,3 +497,13 @@ def feed_document(key: str, db: Session = Depends(get_db)):
         raise HTTPException(409, "The switch is off for this chatbot.")
     return Response(cb.direct_document(v) if bot.direct_feed else cb.chatbot_document(v), media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
                     headers={"X-KB-Version": str(v.number)})
+
+
+@feed.get("/api/chatbot-feed/{key}/sections", dependencies=[Depends(feed_auth)])
+def feed_sections(key: str, db: Session = Depends(get_db)):
+    """Which article each block of the fed document came from, so the chatbot's logs and traces can name the article
+    behind an answer. One row per block, keyed by the block's opening line as it stands in the document."""
+    bot, v, src = _feed_state(db, key)
+    if not (src and src.feed_on and v):
+        raise HTTPException(409, "The switch is off for this chatbot.")
+    return {"version": v.number, "sections": cb.feed_sections(db, bot, v)}

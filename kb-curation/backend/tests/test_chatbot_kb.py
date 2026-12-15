@@ -300,6 +300,9 @@ def test_feed_for_the_live_chatbot(kb, env, monkeypatch) -> None:
         back = parse(doc.content)                                                      # the chatbot gets every entry, text unchanged
         assert [e["title"] for e in back] == ["Refund Policy", "Graduate Certificates"]
         assert "No refunds after 30 days." in back[0]["content"]
+        secs = c.get("/api/chatbot-feed/k12/sections", headers=h).json()                # which article each block came from
+        assert secs["version"] == 1 and [x["title"] for x in secs["sections"]] == ["Refund Policy", "Graduate Certificates"]
+        assert secs["sections"][0]["opener"].startswith("If asked questions about") and "article_id" in secs["sections"][0]
         # the chatbot reloads when the file's hash changes, so the same version must always be the same bytes
         import zipfile
         from io import BytesIO

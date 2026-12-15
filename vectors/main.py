@@ -57,6 +57,7 @@ from ratelimit import is_rate_limited
 from log_export import router as log_export_router
 from trace_export import router as trace_export_router
 from trace_emitter import build_trace, emit_trace
+import kb_sections
 
 logger = logging.getLogger("kb_watcher")
 
@@ -505,17 +506,7 @@ async def _emit_full_kb_trace(
             "method": "full_kb_context_evidence",
             "chunks_retrieved": len(results),
             "retrieval_latency_ms": int((time.monotonic() - t0) * 1000),
-            "chunks": [
-                {
-                    "chunk_id": f"{r['source']}_{r['chunk_index']}",
-                    "source": r["source"],
-                    "text": r["text"],
-                    "qdrant_score": r["score"],
-                    "bm25_score": None,
-                    "rank": i + 1,
-                }
-                for i, r in enumerate(results)
-            ],
+            "chunks": [_kb_chunk(agent_name, r, i + 1) for i, r in enumerate(results)],
         }
         trace = build_trace(
             session_id=session_id,
@@ -533,6 +524,7 @@ async def _emit_full_kb_trace(
             crisis_intercepted=False,
             guardrail_triggered=guardrail_triggered,
             log_id=log_id,
+            kb_version=kb_sections.version_label(agent_name),
         )
         trace["reconstructed_context"] = True
         await emit_trace(trace)
@@ -759,6 +751,42 @@ def _kb_curation_feed(agent_id: str, known_version: int | None = None) -> tuple[
         return None, b"", "", None
 
 
+def _fetch_kb_sections(agent_id: str, version: int | None) -> None:
+    """Ask KB Curation which article each block of the loaded version came from, once per version. Never raises:
+    without the map the chatbot answers exactly as before, the traces just do not name articles."""
+    if version is None or kb_sections.version(agent_id) == version:
+        return
+    try:
+        import requests
+        r = requests.get(f"{KB_CURATION_URL}/api/chatbot-feed/{agent_id}/sections", headers={"X-Feed-Token": KB_CURATION_FEED_TOKEN},
+                         timeout=60, verify=KB_CURATION_VERIFY_TLS)
+        r.raise_for_status()
+        info = r.json()
+        if info.get("version") == version:
+            kb_sections.store(agent_id, version, info.get("sections") or [])
+            logger.info(f"KB watcher [{agent_id}]: article map for version {version} saved ({len(info.get('sections') or [])} blocks)")
+    except Exception as e:
+        logger.warning(f"KB watcher [{agent_id}]: article map not loaded ({e})")
+
+
+def _kb_chunk(agent_id: str, r: dict, rank: int) -> dict:
+    """One retrieved passage as the logs and traces keep it, with the block and the KB Curation article it came from."""
+    section = r.get("section", "") or ""
+    out = {
+        "chunk_id": f"{r['source']}_{r['chunk_index']}",
+        "source": r["source"],
+        "text": r["text"],
+        "qdrant_score": r["score"],
+        "bm25_score": None,  # RRF fuses scores; individual BM25 not exposed by Qdrant
+        "rank": rank,
+        "section": section,
+    }
+    art = kb_sections.article(agent_id, section)
+    if art:
+        out["article"] = art
+    return out
+
+
 async def _check_agent(agent_id: str, cfg: dict) -> None:
     url = cfg.get("kb_url", "")
     # network calls run in a worker thread, so a slow KB Curation or SharePoint never holds up people chatting
@@ -768,6 +796,7 @@ async def _check_agent(agent_id: str, cfg: dict) -> None:
         return
     if on and fed is None:                                   # same version as the one loaded: nothing to download
         _kb_checked_at[agent_id] = datetime.now(timezone.utc).isoformat()
+        await asyncio.to_thread(_fetch_kb_sections, agent_id, known)
         return
     if not on and not url:
         _kb_checked_at[agent_id] = datetime.now(timezone.utc).isoformat()
@@ -788,6 +817,8 @@ async def _check_agent(agent_id: str, cfg: dict) -> None:
             current_hash = hashlib.md5(data).hexdigest()
         if _kb_hashes.get(agent_id) == current_hash:
             _kb_feed_version[agent_id] = fed_version if on else None
+            if on:
+                await asyncio.to_thread(_fetch_kb_sections, agent_id, fed_version)
             logger.info(f"KB watcher [{agent_id}]: no change.")
             return
         logger.info(f"KB watcher [{agent_id}]: change detected in {filename}, re-ingesting...")
@@ -805,6 +836,10 @@ async def _check_agent(agent_id: str, cfg: dict) -> None:
         _kb_hashes[agent_id] = current_hash
         _save_kb_hashes(_kb_hashes)
         _record_kb_update(agent_id)
+        if on:
+            await asyncio.to_thread(_fetch_kb_sections, agent_id, fed_version)
+        else:
+            kb_sections.clear(agent_id)
         logger.info(f"KB watcher [{agent_id}]: indexed {count} chunks into '{cfg['collection']}'")
     except Exception as e:
         logger.error(f"KB watcher [{agent_id}] error: {e}")
@@ -2275,17 +2310,7 @@ async def _chat_impl(agent_name: str, req: ChatRequest, request: Request, log_id
         },
         "chunks_retrieved": len(results),
         "retrieval_latency_ms": retrieval_latency_ms,
-        "chunks": [
-            {
-                "chunk_id": f"{r['source']}_{r['chunk_index']}",
-                "source": r["source"],
-                "text": r["text"],
-                "qdrant_score": r["score"],
-                "bm25_score": None,  # RRF fuses scores; individual BM25 not exposed by Qdrant
-                "rank": i + 1,
-            }
-            for i, r in enumerate(results)
-        ],
+        "chunks": [_kb_chunk(agent_name, r, i + 1) for i, r in enumerate(results)],
     }
 
     if not results:
@@ -2398,6 +2423,7 @@ async def _chat_impl(agent_name: str, req: ChatRequest, request: Request, log_id
                 crisis_intercepted  = False,
                 guardrail_triggered = bool(guardrails),
                 log_id              = log_id,
+                kb_version          = kb_sections.version_label(agent_name),
             )
             asyncio.create_task(emit_trace(_trace))
         # ─────────────────────────────────────────────────
