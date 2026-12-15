@@ -1,6 +1,6 @@
 "use client";
 import { NoticeBell } from "@/components/notices";
-import { BookOpenCheck, ChartColumn, Check, ChevronDown, ChevronsUpDown, GitCompareArrows, Globe, History, Info, Link2, ListChecks, LogOut, Plus, Rocket, Settings, UserRound, Users, Bot as BotIcon, ExternalLink, LayoutDashboard, LayoutGrid, LifeBuoy, Lock, MessagesSquare, Orbit, Radar, ShieldCheck, Waypoints } from "lucide-react";
+import { BookOpenCheck, ChartColumn, Check, ChevronDown, ChevronsUpDown, GitCompareArrows, Globe, History, Info, Link2, ListChecks, LogOut, Plus, Rocket, Settings, UserRound, Users, Bot as BotIcon, ExternalLink, LayoutDashboard, LayoutGrid, LifeBuoy, Lock, MessagesSquare, Orbit, Radar, ShieldCheck, Waypoints, Search } from "lucide-react";
 import Link from "next/link";
 import { useParams, usePathname, useRouter } from "next/navigation";
 import { useEffect, useRef, useState, type ReactNode } from "react";
@@ -130,6 +130,11 @@ export function Shell({ children }: { children: ReactNode }) {
             </div>
           )}
         </div>
+
+        <form className="relative px-3 pb-1" onSubmit={(e) => { e.preventDefault(); const q = new FormData(e.currentTarget).get("q")?.toString().trim(); if (q) router.push(`/search?q=${encodeURIComponent(q)}&from=${encodeURIComponent(path)}`); }}>
+          <Search className="pointer-events-none absolute left-5.5 top-[9px] size-3.5 text-neutral-500" />
+          <input name="q" aria-label="Search everything" placeholder="Search everything" className="h-8 w-full rounded-lg border border-white/10 bg-white/5 pl-8 pr-2 text-[13px] text-white placeholder:text-neutral-500 outline-none focus:border-white/30" />
+        </form>
 
         <nav className="scroll-thin flex-1 overflow-y-auto px-3 pb-3">
           {/* a chatbot that reads the release itself still shows its chatbot KB, without the review and publish steps */}

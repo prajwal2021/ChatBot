@@ -16,7 +16,7 @@ from pydantic import BaseModel
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.orm import Session
 
-from . import ai, assistant, categorize, cb_api, chat_test, support, chatbot_kb, docgen, gdocs, pipeline, publish, review, scope, servicenow, sn_api, personal, team, orbit_api, orbit_connect, work_api, signal_api, gate, signal_loop, notices
+from . import ai, assistant, categorize, cb_api, chat_test, support, chatbot_kb, docgen, gdocs, pipeline, publish, review, scope, servicenow, sn_api, personal, team, orbit_api, orbit_connect, work_api, signal_api, gate, signal_loop, notices, everything
 from .config import DATA_DIR, EXTRA_ORIGINS, WEB_ORIGIN
 from .crawler import canon
 from .db import Base, SessionLocal, engine, get_db
@@ -158,6 +158,7 @@ app.include_router(cb_api.router)   # Chatbot KB: the chatbot's own knowledge ba
 app.include_router(chat_test.router)  # "Try it in the chatbot": ask the live chatbot from an article page
 app.include_router(support.public)    # the public support site: no sign-in
 app.include_router(support.router)    # the SMEs' Feedback inbox for it
+app.include_router(everything.router)    # one search over articles, Signal, visitors and Worklog
 app.include_router(notices.router)       # the bell: notices for the signed-in person
 app.include_router(signal_loop.router)   # Signal's loop: topic → article draft → asked again after publish
 app.include_router(signal_api.router)  # Signal: what the assistants couldn't answer, by topic, from AgentScope
