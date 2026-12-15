@@ -17,6 +17,7 @@ import json
 import logging
 import os
 import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 
 import httpx
@@ -36,7 +37,11 @@ from .users import actor, current_user
 
 log = logging.getLogger("release_check")
 REQUIRED = os.getenv("RELEASE_CHECK_REQUIRED", "true").strip().lower() not in ("0", "false", "no")
-CONCURRENCY = int(os.getenv("RELEASE_CHECK_CONCURRENCY", "4"))
+# Each answer sends a whole KB (up to 400k tokens) on the same OpenAI key as the live chatbots, whose limit is
+# 30M tokens a minute: four checks at once with 4 answers each hit it (Dec 15, 2026). So: one check at a time on the
+# server, 2 answers at a time, and an answer the model refused for load is asked again after a pause.
+CONCURRENCY = int(os.getenv("RELEASE_CHECK_CONCURRENCY", "2"))
+RETRY_PAUSE = float(os.getenv("RELEASE_CHECK_RETRY_PAUSE", "20"))
 MAX_QUESTIONS = 200
 
 
@@ -215,6 +220,11 @@ def _execute(run_id: int, doc: bytes) -> None:
             def one(q: dict) -> dict:
                 try:
                     a = ask(bot, doc, key, q["question"])
+                    for _ in range(2):              # refused for load (rate limit): wait, then ask again
+                        if not a.get("failed"):
+                            break
+                        time.sleep(RETRY_PAUSE)
+                        a = ask(bot, doc, key, q["question"])
                     return {**q, "answer": a.get("answer") or "", "answered": a.get("answered"), "ms": a.get("ms"),
                             "error": "The model failed to answer." if a.get("failed") else None}
                 except Exception as e:  # noqa: BLE001
@@ -306,6 +316,9 @@ def start(db: Session, bot: Chatbot, who: str, background: bool = True) -> list[
     with _lock:
         if bot.id in _running or db.scalar(select(GateRun.id).where(GateRun.chatbot_id == bot.id, GateRun.status == "running")):
             raise GateError("A check is already running for this chatbot.")
+        if _running or db.scalar(select(GateRun.id).where(GateRun.status == "running")):
+            raise GateError("Another chatbot's check is running. Checks run one at a time so the live chatbots keep "
+                            "their share of the AI service; try again in a few minutes.")
         _running.add(bot.id)
     try:
         d = documents(db, bot)
