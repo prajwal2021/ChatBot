@@ -197,6 +197,7 @@ function ResultCard({ x, onAccept }: { x: GateResult; onAccept?: () => void }) {
           {x.expect === "decline" && <Badge tone="outline">Should decline</Badge>}
           {x.accepted && <Badge tone="green">Accepted</Badge>}
           {x.varies && <Badge tone="outline">Varies</Badge>}
+          {x.varies_on_both && <Badge tone="outline">Unstable on both</Badge>}
         </div>
       </div>
       <details className="mt-2 text-[13px]">

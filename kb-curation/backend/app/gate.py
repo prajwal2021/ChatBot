@@ -198,11 +198,11 @@ def _tally(run: GateRun, base: GateRun | None) -> None:
     results = []
     for x in run.results or []:
         x = dict(x)
-        x["was"] = before.get(x["qid"])
+        x["was"] = False if x.get("varies_on_both") else before.get(x["qid"])
         results.append(x)
     run.results = results
     run.passed = sum(1 for x in results if x.get("pass") is True)
-    run.regressions = sum(1 for x in results if x.get("was") is True and x.get("pass") is False)
+    run.regressions = sum(1 for x in results if x.get("was") is True and x.get("pass") is False and not x.get("varies_on_both"))
     run.fixed = sum(1 for x in results if x.get("was") is False and x.get("pass") is True)
 
 
@@ -243,8 +243,20 @@ def _execute(run_id: int, doc: bytes) -> None:
                         db.commit()
             verdicts = judge(rows)
             base = db.get(GateRun, run.baseline_id) if run.baseline_id else None
+            live_one = None
+            if run.target == "draft":
+                live_doc = documents(db, bot)["live"]
+                if live_doc:
+                    live_key = [load_kb(bot, live_doc)]
+
+                    def live_one(q: dict) -> dict:
+                        try:
+                            a = ask(bot, live_doc, live_key, q["question"])
+                            return {**q, "answer": a.get("answer") or "", "answered": a.get("answered"), "error": None}
+                        except Exception as e:  # noqa: BLE001
+                            return {**q, "answer": "", "answered": None, "error": f"Not answered: {e}"[:300]}
             run.results = second_look([{**r, "pass": verdicts[r["qid"]][0], "reason": verdicts[r["qid"]][1]} for r in rows],
-                                      base, one)
+                                      base, one, live_one)
             _tally(run, base)
             run.status = "done"
         except Exception as e:
@@ -254,10 +266,13 @@ def _execute(run_id: int, doc: bytes) -> None:
         db.commit()
 
 
-def second_look(results: list[dict], base: GateRun | None, ask_again) -> list[dict]:
+def second_look(results: list[dict], base: GateRun | None, ask_again, ask_live=None) -> list[dict]:
     """The chatbot's answers vary from one asking to the next (one run: 2 of 47 K-12 answers slipped a fact the KB
-    has right). An answer that passed on the baseline and fails now is asked once more: if the second answer passes,
-    it counts as a pass marked "varies"; if it fails again, the KB version really made it worse."""
+    has right; a 30-item degree list passed and failed in turn on unchanged content). An answer that passed on the
+    baseline and fails now is asked once more: if the second answer passes, it counts as a pass marked "varies". If it
+    fails again, the live version is asked the same question again (ask_live): when the live version fails too, the
+    question is unstable on both and is marked "varies on both" rather than worse; otherwise the KB version really
+    made it worse."""
     before = {x["qid"]: x.get("pass") for x in (base.results or [])} if base and base.status == "done" else {}
     again = [x for x in results if before.get(x["qid"]) is True and x.get("pass") is False]
     if not again:
@@ -275,6 +290,16 @@ def second_look(results: list[dict], base: GateRun | None, ask_again) -> list[di
             else:
                 x = {**x, "reason": f"{x.get('reason') or ''} Asked again: still wrong. {why}".strip(), "asked_twice": True}
         out.append(x)
+    still = [x for x in out if x["qid"] in second and x.get("pass") is False]
+    if ask_live and still:
+        lrows = [ask_live({k: x[k] for k in ("qid", "question", "expect", "reference")}) for x in still]
+        lverdicts = judge(lrows)
+        unstable = {r["qid"] for r in lrows if lverdicts[r["qid"]][0] is False}
+        for x in out:
+            if x["qid"] in unstable:
+                x["was"] = False                  # recounted by _tally from the baseline; kept here for the screen
+                x["varies_on_both"] = True
+                x["reason"] = f"{x.get('reason') or ''} The live version also failed when asked again: unstable on both, not made worse.".strip()
     return out
 
 
