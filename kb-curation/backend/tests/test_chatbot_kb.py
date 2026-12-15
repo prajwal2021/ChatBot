@@ -305,6 +305,13 @@ def test_feed_for_the_live_chatbot(kb, env, monkeypatch) -> None:
         assert ho["ref"].startswith("K12-") and ho["url"] is None                      # a request in the SMEs' inbox; no support site here
         row = next(x for x in c.get("/api/chatbots/k12/feedback").json()["items"] if x["ref"] == ho["ref"])
         assert row["kind"] == "request" and row["topic"] == "From the chatbot" and "Chatbot: I don't know." in row["body"]
+        assert "L1" not in row["body"]                                                  # the log id is kept, not shown
+        again = c.post("/api/chatbot-feed/k12/handoff", headers=h, json={"question": "When do refunds end?", "log_id": "L1"}).json()
+        assert again["ref"] == ho["ref"]                                                 # one case per answer
+        ids = c.post("/api/chatbot-feed/k12/handoff", headers=h, json={"question": "My R-number is R11223344, SSN 123-45-6789, refund?",
+                     "log_id": "L2"}).json()
+        body = next(x for x in c.get("/api/chatbots/k12/feedback").json()["items"] if x["ref"] == ids["ref"])["body"]
+        assert "R11223344" not in body and "123-45-6789" not in body and body.count("[number removed]") == 2
         assert c.post("/api/chatbot-feed/k12/handoff", json={"question": "x y z"}).status_code == 403
         secs = c.get("/api/chatbot-feed/k12/sections", headers=h).json()                # which article each block came from
         assert secs["version"] == 1 and [x["title"] for x in secs["sections"]] == ["Refund Policy", "Graduate Certificates"]

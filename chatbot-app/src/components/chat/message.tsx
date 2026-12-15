@@ -205,6 +205,15 @@ export function MessageBubble({ message, isLast, onRegenerate, onFeedback, onHan
           </div>
         )}
 
+        {!message.isStreaming && message.offerPerson && onHandoff && !message.handoff && !message.error && panel !== "team" && (
+          <div className="mt-2 flex max-w-md flex-wrap items-center gap-2 rounded-xl border border-border bg-secondary/40 px-3 py-2 text-[13px]">
+            <span className="text-muted-foreground">Need more help with this?</span>
+            <button type="button" onClick={() => setPanel("team")} className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-2.5 py-1 font-medium text-primary-foreground">
+              <LifeBuoy className="h-3.5 w-3.5" /> Talk to a person
+            </button>
+          </div>
+        )}
+
         {!message.isStreaming && panel === "team" && onHandoff && !message.handoff && (
           <HandoffForm note={why} onCancel={() => setPanel(null)} onSend={(form) => onHandoff(message.id, form)} />
         )}
@@ -213,9 +222,12 @@ export function MessageBubble({ message, isLast, onRegenerate, onFeedback, onHan
           <div className="mt-2 max-w-md rounded-xl border border-border bg-background p-3 text-sm" role="status">
             Your question was sent to the team. Reference <span className="font-medium">{message.handoff.ref}</span>.{" "}
             {message.handoff.url ? (
-              <a href={message.handoff.url} target="_blank" rel="noopener noreferrer" className="underline">Follow it here</a>
+              <>
+                <a href={message.handoff.url} target="_blank" rel="noopener noreferrer" className="underline">Follow it and see the reply here</a>
+                <span className="text-muted-foreground"> (keep this link: it&apos;s how you&apos;ll see the answer).</span>
+              </>
             ) : (
-              <span className="text-muted-foreground">If you left an email address, they will reply there.</span>
+              <span className="text-muted-foreground">Keep this reference if you contact the team again.</span>
             )}
           </div>
         )}
@@ -255,9 +267,12 @@ function HandoffForm({
       onSubmit={(e) => { e.preventDefault(); void send(); }}
     >
       <p className="text-[13px] font-medium">Send this to the team</p>
-      <p className="text-[13px] text-muted-foreground">A person will read your question and this conversation.</p>
+      <p className="text-[13px] text-muted-foreground">
+        A TTU staff member will read your question and this conversation to help you. Please don&apos;t include your student ID,
+        Social Security number, passwords or health details. You&apos;ll get a private link to see their reply.
+      </p>
       <input className={field} value={name} onChange={(e) => setName(e.target.value)} placeholder="Your name (optional)" maxLength={80} aria-label="Your name" />
-      <input className={field} type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="Email, if you'd like a reply there (optional)" maxLength={160} aria-label="Email" />
+      <input className={field} type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="Email, if the team may contact you (optional)" maxLength={160} aria-label="Email" />
       <textarea className={cn(field, "resize-none")} rows={2} value={more} onChange={(e) => setMore(e.target.value)} placeholder="Anything to add? (optional)" maxLength={2000} aria-label="Anything to add" />
       {error && <p className="text-[13px] text-destructive" role="alert">{error}</p>}
       <div className="flex items-center gap-2">

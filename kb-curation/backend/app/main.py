@@ -104,6 +104,8 @@ async def lifespan(_: FastAPI):
         con.exec_driver_sql("ALTER TABLE sn_articles ADD COLUMN IF NOT EXISTS owner_id INTEGER REFERENCES users(id) ON DELETE SET NULL")
         con.exec_driver_sql("ALTER TABLE sn_articles ADD COLUMN IF NOT EXISTS review_due DATE")
         con.exec_driver_sql("CREATE INDEX IF NOT EXISTS ix_sn_articles_owner_id ON sn_articles (owner_id)")
+        con.exec_driver_sql("ALTER TABLE sp_feedback ADD COLUMN IF NOT EXISTS log_id VARCHAR(64) DEFAULT ''")
+        con.exec_driver_sql("CREATE INDEX IF NOT EXISTS ix_sp_feedback_log_id ON sp_feedback (log_id)")
         con.exec_driver_sql("ALTER TABLE signal_topics ADD COLUMN IF NOT EXISTS article_id INTEGER REFERENCES sn_articles(id) ON DELETE SET NULL")
         con.exec_driver_sql("ALTER TABLE signal_topics ADD COLUMN IF NOT EXISTS recheck JSONB DEFAULT '{}'::jsonb")
         con.exec_driver_sql("ALTER TABLE signal_topics ADD COLUMN IF NOT EXISTS rechecked_at TIMESTAMPTZ")

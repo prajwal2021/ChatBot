@@ -15,6 +15,8 @@ export interface Message {
   feedback?: "up" | "down";
   /** Reference of the request sent to the team about this answer, and the link to follow it (when there is one). */
   handoff?: { ref: string; url?: string | null };
+  /** The backend suggests offering a person here (it couldn't answer, or the visitor asked for one). */
+  offerPerson?: boolean;
 }
 
 export interface Conversation {

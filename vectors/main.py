@@ -415,7 +415,49 @@ def full_kb_context_model() -> str:
 # Fraction of full-context answers re-checked by the verifier in the background,
 # for logging only (logs/audit/answer_audit.jsonl). Each audit re-sends the whole
 # KB to the verifier, so keep this low; 0 disables it.
-FULL_KB_AUDIT_SAMPLE_RATE = float(os.getenv("FULL_KB_AUDIT_SAMPLE_RATE", "0.1"))
+# ── Answer cache for full-KB answers ──
+# A conversation's first question, asked again word for word (case and punctuation aside), gets the answer already
+# given for it, while the KB, the model and the agent's rules are unchanged: the key holds all three, so a new KB
+# version never serves an old answer. Only answers the evaluator found fine are kept. About 1 in 10 first questions
+# on TTU Online repeats one asked before; each hit saves a whole-KB model call (5-17 s, up to $0.70).
+FULL_KB_ANSWER_CACHE_HOURS = float(os.getenv("FULL_KB_ANSWER_CACHE_HOURS", "168"))
+
+
+def _norm_question(q: str) -> str:
+    return " ".join(re.findall(r"[a-z0-9]+", (q or "").lower()))
+
+
+def _answer_key(agent: str, question: str) -> str | None:
+    kb = _kb_hashes.get(agent) or ""
+    norm = _norm_question(question)
+    if FULL_KB_ANSWER_CACHE_HOURS <= 0 or not kb or not norm:
+        return None
+    rules = AGENTS.get(agent, {}).get("guardrails", "")
+    digest = hashlib.sha256(f"{full_kb_context_model()}\n{rules}\n{norm}".encode()).hexdigest()[:32]
+    return f"fullkb-answer:{agent}:{hashlib.sha256(kb.encode()).hexdigest()[:16]}:{digest}"
+
+
+def _cached_answer(key: str | None) -> str | None:
+    if not key:
+        return None
+    try:
+        from ratelimit import r as _redis
+        return _redis.get(key)
+    except Exception:  # noqa: BLE001 - no cache is never an error
+        return None
+
+
+def _keep_answer(key: str, answer: str) -> None:
+    try:
+        from ratelimit import r as _redis
+        _redis.set(key, answer, ex=int(FULL_KB_ANSWER_CACHE_HOURS * 3600))
+    except Exception:  # noqa: BLE001
+        pass
+
+
+# Off by default: the audit's verifier models (gpt-4o, gpt-4o-mini, 128k context) can't take a whole KB, so every
+# audit failed with BadRequestError and the audit log recorded the draft as agreeing with itself (similarity 1.0).
+FULL_KB_AUDIT_SAMPLE_RATE = float(os.getenv("FULL_KB_AUDIT_SAMPLE_RATE", "0"))
 
 _background_tasks: set[asyncio.Task] = set()
 
@@ -920,6 +962,26 @@ class ChatRequest(BaseModel):
     message: str
     session_id: str = ""
     history: list[HistoryItem] = []
+    # The chat page sets this to be told, at the end of the stream (OFFER_MARKER), when to offer a person: the answer
+    # said it couldn't help, or the visitor asked for a person. Other callers (Try in chatbot, tests) get plain text.
+    offer_person: bool = False
+
+
+OFFER_MARKER = "\n__OFFER_PERSON__"
+_WANTS_PERSON = re.compile(
+    r"\b(talk|speak|chat|connect|transfer|put)\s+(me\s+)?(through\s+)?(to|with)\s+(a\s+|an\s+|some\s*one\s*|the\s+)?(real\s+|live\s+)?"
+    r"(person|human|someone|somebody|advisor|adviser|agent|representative|rep|staff|counselor|people)\b"
+    r"|\b(human|live|real)\s+(agent|person|support|help)\b|\bcontact\s+(a\s+)?(person|human|staff)\b",
+    re.IGNORECASE)
+
+
+def wants_person(message: str) -> bool:
+    return bool(_WANTS_PERSON.search(message or ""))
+
+
+def _offer(req: "ChatRequest", not_answered: bool) -> str:
+    """The marker to end the stream with, or "" (never after a crisis answer: those get crisis resources only)."""
+    return OFFER_MARKER if req.offer_person and (not_answered or wants_person(req.message)) else ""
 
 
 class IngestRequest(BaseModel):
@@ -942,6 +1004,20 @@ class HandoffRequest(BaseModel):
     history: list[HistoryItem] = Field(default_factory=list, max_length=40)
     log_id: str = Field(default="", max_length=64)
     article_id: int | None = None
+    website: str = Field(default="", max_length=200)          # left empty by people; bots fill it in
+
+
+HANDOFF_PER_HOUR = int(os.getenv("HANDOFF_PER_HOUR", "3"))
+
+
+def _handoff_limited(visitor: str) -> bool:
+    """A person sends a question to the team a few times at most; more is a script. Separate from the chat limit."""
+    from ratelimit import r as _redis
+    key = f"handoff:{visitor}"
+    n = _redis.incr(key)
+    if n == 1:
+        _redis.expire(key, 3600)
+    return n > HANDOFF_PER_HOUR
 
 
 _ingest_status: dict = {"state": "idle", "detail": ""}
@@ -1821,9 +1897,12 @@ async def handoff(agent_name: str, req: HandoffRequest, request: Request):
         raise HTTPException(status_code=404, detail="Agent not found")
     if not (KB_CURATION_URL and KB_CURATION_FEED_TOKEN):
         raise HTTPException(status_code=503, detail="Sending a question to the team isn't set up here.")
-    visitor = hashlib.sha256(_client_ip(request).encode()).hexdigest()
-    if is_rate_limited(f"handoff:{visitor}"):
-        raise HTTPException(status_code=429, detail="Too many requests. Please wait before trying again.")
+    # keyed, so the stored value can't be turned back into an address by hashing every IPv4 address
+    visitor = hmac.new(KB_CURATION_FEED_TOKEN.encode(), _client_ip(request).encode(), hashlib.sha256).hexdigest()
+    if req.website.strip():
+        return {"ref": None, "url": None}                     # a bot filled in the hidden field: accept, keep nothing
+    if _handoff_limited(visitor):
+        raise HTTPException(status_code=429, detail="You've sent several questions to the team in the last hour. Please wait before sending another.")
     payload = {"question": req.message, "name": req.name, "email": req.email, "note": req.note, "log_id": req.log_id,
                "article_id": req.article_id, "visitor": visitor[:32],
                "conversation": [{"role": h.role, "content": h.content[:8000]} for h in req.history if h.role in ("user", "assistant")]}
@@ -2055,17 +2134,26 @@ async def _chat_impl(agent_name: str, req: ChatRequest, request: Request, log_id
         async def full_kb_streamer():
             full = ""
             t_llm = time.monotonic()
-            async for chunk in stream_answer(
-                req.message,
-                full_chunks,
-                guardrails=guardrails,
-                history=history_dicts,
-                models=[full_kb_context_model()],
-                verify=False,
-                evidence_in_system=True,
-            ):
-                full += chunk
-                yield chunk
+            ttft_ms = None
+            answer_key = _answer_key(agent_name, req.message) if not history_dicts else None
+            cached = _cached_answer(answer_key)
+            if cached:                       # the same first question, same KB, same model and rules: same answer
+                full, ttft_ms = cached, 0
+                yield cached
+            else:
+                async for chunk in stream_answer(
+                    req.message,
+                    full_chunks,
+                    guardrails=guardrails,
+                    history=history_dicts,
+                    models=[full_kb_context_model()],
+                    verify=False,
+                    evidence_in_system=True,
+                ):
+                    if ttft_ms is None:
+                        ttft_ms = int((time.monotonic() - t_llm) * 1000)
+                    full += chunk
+                    yield chunk
             llm_latency_ms = int((time.monotonic() - t_llm) * 1000)
 
             is_llm_error = _is_llm_failure(full)
@@ -2083,6 +2171,10 @@ async def _chat_impl(agent_name: str, req: ChatRequest, request: Request, log_id
                 except Exception as exc:
                     logger.warning("Evaluation failed: %s", exc)
             not_answered = bool(eval_result) and not eval_result.get("answered", True)
+            if answer_key and not cached and not is_llm_error and eval_result and eval_result.get("recommendation") == "ok":
+                _keep_answer(answer_key, full)
+            if not is_llm_error and (offer := _offer(req, not_answered)):
+                yield offer
 
             if (
                 not is_llm_error
@@ -2119,7 +2211,7 @@ async def _chat_impl(agent_name: str, req: ChatRequest, request: Request, log_id
                 user_ip=user_ip,
                 user_agent=user_agent,
                 retrieval_result={
-                    "method": "full_kb_context",
+                    "method": "full_kb_cache" if cached else "full_kb_context",
                     "chunks_retrieved": len(full_chunks),
                     "retrieval_latency_ms": 0,
                     "chunks": [],
@@ -2131,6 +2223,8 @@ async def _chat_impl(agent_name: str, req: ChatRequest, request: Request, log_id
                     "completion_tokens": 0,
                     "tokens_used": 0,
                     "llm_latency_ms": llm_latency_ms,
+                    "ttft_ms": ttft_ms,
+                    "cache_hit": bool(cached),
                     "total_latency_ms": int((time.monotonic() - t_request) * 1000),
                     "fallback_triggered": not_answered,
                     "source": "full_kb_context",
@@ -2414,6 +2508,8 @@ async def _chat_impl(agent_name: str, req: ChatRequest, request: Request, log_id
         answered = not any(p in full.lower() for p in _NO_INFO_PHRASES)
         if KB_ENABLE_IMAGES and image_ids and answered:
             yield f"\n__IMAGES__:{','.join(image_ids)}"
+        if (offer := _offer(req, not answered)):
+            yield offer
 
         # POSITION 4 — store in cache and session (skip on LLM errors or 503)
         is_llm_error = _is_llm_failure(full)

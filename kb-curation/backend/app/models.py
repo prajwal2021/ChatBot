@@ -602,6 +602,7 @@ class SpFeedback(Base):
     token: Mapped[str] = mapped_column(String(48), unique=True)                   # the visitor's private link to follow it
     ref: Mapped[str] = mapped_column(String(16), default="")                      # the reference shown to the visitor, e.g. K12-00042
     visitor: Mapped[str] = mapped_column(String(64), default="")                  # hashed address, for rate limits
+    log_id: Mapped[str] = mapped_column(String(64), default="", index=True)       # from the chatbot: the answer it was about
     seen: Mapped[bool] = mapped_column(Boolean, default=False)                    # an SME opened it
     addressed_by: Mapped[str | None] = mapped_column(String(80))
     addressed_at: Mapped[datetime | None] = mapped_column(TS)
