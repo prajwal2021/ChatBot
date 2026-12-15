@@ -220,3 +220,38 @@ def test_second_look_at_answers_that_got_worse(gate, monkeypatch):
     assert by[1]["pass"] is True and by[1]["varies"] and by[1]["first_answer"] == "bad"
     assert by[2]["pass"] is False and by[2]["asked_twice"]
     assert by[3]["pass"] is False and "asked_twice" not in by[3]
+
+
+def test_one_check_at_a_time_across_bots(kb, gate, env):  # noqa: F811
+    g, _ = gate
+    s, bot, cb = kb["s"], kb["bot"], kb["cb"]
+    from app.gate_models import GateQuestion, GateRun
+    from app.models import Chatbot
+    cb.publish_version(s, bot, "v1", "Pat")
+    s.add(GateQuestion(chatbot_id=bot.id, question="How late can I get a refund?", reference="No refunds after 30 days."))
+    other = Chatbot(key="other-bot", name="Other", description="")
+    s.add(other)
+    s.commit()
+    s.add(GateRun(chatbot_id=other.id, target="live", fingerprint="x", status="running"))
+    s.commit()
+    with pytest.raises(g.GateError, match="one at a time"):
+        g.start(s, bot, "Admin", background=False)
+
+
+def test_an_answer_refused_for_load_is_asked_again(kb, gate, env, monkeypatch):  # noqa: F811
+    g, calls = gate
+    s, bot, cb = kb["s"], kb["bot"], kb["cb"]
+    from app.gate_models import GateQuestion
+    cb.publish_version(s, bot, "v1", "Pat")
+    s.add(GateQuestion(chatbot_id=bot.id, question="How late can I get a refund?", reference="No refunds after 30 days."))
+    s.commit()
+    monkeypatch.setattr(g, "RETRY_PAUSE", 0)
+    real, n = g.ask, {"i": 0}
+
+    def flaky(bot_, doc, key, question):
+        n["i"] += 1
+        return {"answer": "", "failed": True} if n["i"] == 1 else real(bot_, doc, key, question)
+    monkeypatch.setattr(g, "ask", flaky)
+    (live,) = g.start(s, bot, "Admin", background=False)
+    s.expire_all()
+    assert live.results[0]["error"] is None and live.passed == 1 and n["i"] == 2
