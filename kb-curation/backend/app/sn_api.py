@@ -594,6 +594,12 @@ def do_publish(b: PublishIn, bot: Chatbot = Depends(release_bot), who: str = Dep
     return version_dict(guard(sn.publish_version, db, bot, b.note, who))
 
 
+@router.get("/api/chatbots/{key}/servicenow/retire-check")
+def retire_check(bot: Chatbot = Depends(get_bot), db: Session = Depends(get_db)):
+    """Recently retired articles and the published ones that look like the same subject (see servicenow.retire_followup)."""
+    return sn.retire_followup(db, bot)
+
+
 @router.get("/api/chatbots/{key}/servicenow/versions")
 def versions(bot: Chatbot = Depends(release_bot), db: Session = Depends(get_db)):
     return [version_dict(v) for v in db.scalars(select(SnVersion).where(SnVersion.chatbot_id == bot.id).order_by(SnVersion.number.desc()))]
