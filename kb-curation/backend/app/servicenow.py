@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import logging
 import queue
+import re
 import secrets
 import threading
 import time
@@ -1115,6 +1116,44 @@ def unreleased(db: Session, bot: Chatbot) -> int:
     if hit is None or hit[0] != key:
         hit = _UNRELEASED[bot.id] = (key, len(draft(db, bot)["changes"]))
     return hit[1]
+
+
+_SUBJECT_STOP = set("""the a an and or of to in for on with how do does i my your you what is are can from into by about using use
+new not this that when where which who will all any via its it be as at get set""".split())
+
+
+def _title_words(title: str) -> set[str]:
+    return {w for w in re.findall(r"[a-z][a-z0-9]{3,}", (title or "").lower()) if w not in _SUBJECT_STOP}
+
+
+def retire_followup(db: Session, bot: Chatbot, days: int = 14) -> dict:
+    """Articles retired in the last `days` days, the words their titles have in common (the subject, e.g. "blackboard"),
+    and the published articles that look like the same subject. Retiring a subject category by category left 19
+    "Blackboard:" articles published in another category, and the chatbot kept answering Blackboard questions from them
+    (Dec 2026): this lists them before (and after) the release."""
+    since = now() - timedelta(days=days)
+    ids = set(db.scalars(select(SnArticleEvent.article_id).where(SnArticleEvent.action == "retired", SnArticleEvent.created_at >= since)))
+    retired = [a for a in db.scalars(select(SnArticle).where(SnArticle.chatbot_id == bot.id, SnArticle.id.in_(ids or {0}),
+                                                             SnArticle.status == "retired"))]
+    if not retired:
+        return {"retired": 0, "subject": [], "still_published": []}
+    published = list(db.scalars(select(SnArticle).where(SnArticle.chatbot_id == bot.id,
+                                                        SnArticle.status.in_(("published", "pending_retirement")))))
+    df: dict[str, int] = {}
+    for a in published:
+        for w in _title_words(a.title or ""):
+            df[w] = df.get(w, 0) + 1
+    count: dict[str, int] = {}
+    for a in retired:
+        for w in _title_words(a.title or ""):
+            count[w] = count.get(w, 0) + 1
+    need = max(2, round(0.3 * len(retired))) if len(retired) > 1 else 1
+    common = max(5, len(published) // 5)           # a word in a fifth of all titles ("canvas") says nothing about a subject
+    subject = sorted((w for w, n in count.items() if n >= need and df.get(w, 0) < common), key=lambda w: -count[w])[:6]
+    cats = {c.id: c.path for c in db.scalars(select(SnCategory).where(SnCategory.chatbot_id == bot.id))}
+    still = [{"id": a.id, "number": a.number, "title": a.title, "category": cats.get(a.category_id, ""), "status": a.status}
+             for a in published if _title_words(a.title or "") & set(subject)]
+    return {"retired": len(retired), "subject": subject, "still_published": sorted(still, key=lambda x: x["title"] or "")[:200]}
 
 
 def publish_version(db: Session, bot: Chatbot, note: str, actor: str) -> SnVersion:

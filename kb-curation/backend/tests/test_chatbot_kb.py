@@ -378,7 +378,12 @@ def test_direct_chatbot_reads_the_release(kb, env, monkeypatch) -> None:
         assert info["enabled"] is True and info["version"] == 1 and info["entries"] == 2 and info["filename"] == "lms-kb.docx"
         doc = c.get("/api/chatbot-feed/lms/document", headers=h)
         back = parse(doc.content)
-        assert sorted(e["title"] for e in back) == ["Blackboard login", "Submit an assignment"]     # no internal, retired or draft
+        articles = [e for e in back if "was retired" not in e["content"]]
+        assert sorted(e["title"] for e in articles) == ["Blackboard login", "Submit an assignment"]  # no internal, retired or draft
+        gone = [e for e in back if "was retired" in e["content"]]                                   # a retired one is a notice
+        assert [e["title"] for e in gone] == ["Old tool"] and "Gone." not in gone[0]["content"]
+        secs = c.get("/api/chatbot-feed/lms/sections", headers=h).json()["sections"]                 # the map has the same blocks
+        assert [x["title"] for x in secs] == [e["title"] for e in back] and secs[-1].get("retired") is True
         text = [e for e in back if e["title"] == "Submit an assignment"][0]["content"]
         assert "Open Assignments." in text and "sn-asset" not in text
         assert c.get("/api/chatbot-feed/lms/document", headers=h).content == doc.content            # same release, same bytes

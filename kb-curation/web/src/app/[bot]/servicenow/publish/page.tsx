@@ -12,6 +12,7 @@ import { cn, dateTime, plural } from "@/lib/utils";
 type Draft = { base_version: number | null; next_version: number; changes: Change[]; counts: { added: number; modified: number; removed: number }; total: number; waiting_review: number };
 type Kind = "all" | "added" | "modified" | "removed";
 type Feed = { direct: boolean; feed_on: boolean; feed_ready: boolean; version: number | null; entries: number; is_admin: boolean };
+type RetireCheck = { retired: number; subject: string[]; still_published: { id: number; number: string | null; title: string; category: string; status: string }[] };
 
 export default function SnPublishPage() {
   const bot = useBot();
@@ -24,6 +25,8 @@ export default function SnPublishPage() {
   const [limit, setLimit] = useState(40);
   const d = draft.data;
   const feed = useApi<Feed>(`/api/chatbots/${bot}/chatbot/feed`);
+  const retireCheck = useApi<RetireCheck>(`/api/chatbots/${bot}/servicenow/retire-check`);
+  const rc = retireCheck.data;
   const f = feed.data?.direct ? feed.data : null;        // only a chatbot that reads the release itself has its switch here
   const [switching, setSwitching] = useState(false);
   const toggle = async () => {
@@ -48,6 +51,7 @@ export default function SnPublishPage() {
       draft.reload();
       versions.reload();
       feed.reload();
+      retireCheck.reload();
     } catch (e) { toast((e as Error).message, true); } finally { setBusy(false); }
   };
   const summary = d ? [[d.counts.added, "new"], [d.counts.modified, "changed"], [d.counts.removed, "removed"]].filter(([n]) => n).map(([n, w]) => `${n} ${w}`).join(", ") : "";
@@ -57,6 +61,27 @@ export default function SnPublishPage() {
     <Page>
       <PageHeader title="Release a version" description={f ? "Saves the whole knowledge base as a numbered version. The live chatbot answers from the latest one."
         : "Saves the whole knowledge base as a numbered version, with every article labeled."} />
+      {rc && rc.still_published.length > 0 && (
+        <Card className="mb-5 border-amber-300 bg-amber-50/60 p-4 text-[13px] text-amber-950">
+          <p className="flex items-start gap-2 font-medium">
+            <AlertTriangle className="mt-0.5 size-4 shrink-0" />
+            <span>
+              {plural(rc.retired, "article")} about {rc.subject.map((w) => `“${w}”`).join(", ")} {rc.retired === 1 ? "was" : "were"} retired in the last two weeks,
+              but {plural(rc.still_published.length, "published article")} look{rc.still_published.length === 1 ? "s" : ""} like the same subject.
+              The chatbot still answers from {rc.still_published.length === 1 ? "it" : "them"} after this release.
+            </span>
+          </p>
+          <ul className="mt-2 max-h-48 list-disc space-y-0.5 overflow-auto pl-10">
+            {rc.still_published.slice(0, 40).map((a) => (
+              <li key={a.id}><Link href={`/${bot}/servicenow/article/${a.id}`} className="underline">{a.number ? `${a.number} · ` : ""}{a.title}</Link>
+                <span className="text-amber-800"> · {a.category}{a.status === "pending_retirement" ? " · pending retirement" : ""}</span></li>
+            ))}
+          </ul>
+          {rc.subject[0] && (
+            <p className="mt-2"><Link href={`/${bot}/servicenow/kb?q=${encodeURIComponent(rc.subject[0])}`} className="font-medium underline">Find them in the knowledge base</Link> to retire them too, or ignore this if they should stay.</p>
+          )}
+        </Card>
+      )}
       {f && (
         <div className={cn("mb-5 flex flex-wrap items-center gap-x-4 gap-y-2 rounded-xl border px-4 py-3 text-[13px]", f.feed_on ? "border-emerald-300 bg-emerald-50 text-emerald-950" : "border-blue-200 bg-blue-50 text-blue-900")}>
           <Info className="size-4 shrink-0" />

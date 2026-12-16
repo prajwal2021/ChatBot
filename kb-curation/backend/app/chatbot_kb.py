@@ -653,11 +653,40 @@ def direct_kb(v: SnVersion | None, category: str = "", q: str = "", audience: st
                          "internal": it["internal"], "chars": len(it["content"]), "excerpt": " ".join(it["content"].split())[:260]} for it in rows]}
 
 
+RETIRED_NOTICE = ("The article \u201c{title}\u201d{number} was retired and is no longer part of this knowledge base. Answer "
+                  "questions about it only from other articles that clearly cover the same thing in the same system. Do not "
+                  "describe it from general knowledge or from an article about another system that has a similar feature; "
+                  "otherwise say this information is no longer available here, and offer help with something else.")
+
+
+def retired_notices(v: SnVersion | None) -> list[dict]:
+    """The articles a release has as Retired (not Internal only), as short notices for the chatbot. Leaving them out
+    was not enough: asked about a retired Blackboard feature, the chatbot found Canvas articles with a feature of the
+    same name and described that as Blackboard (Dec 2026). A notice gives the question something true to find."""
+    out = []
+    for it in (v.items if v else []):
+        labels = it.get("labels") or []
+        if not labels or labels[0] != "Retired" or INTERNAL in labels:
+            continue
+        title = (it.get("title") or "").strip()
+        if not title:
+            continue
+        number = f" ({it['number']})" if it.get("number") else ""
+        out.append({"entry_id": it["entry_id"], "title": title, "content": RETIRED_NOTICE.format(title=title, number=number),
+                    "number": it.get("number"), "category": it.get("category") or "Uncategorized", "state": "Retired"})
+    return out
+
+
 def direct_document(v: SnVersion) -> bytes:
     """A release as the Word document the chatbot reads: one block per article, opened by the same
-    "If asked questions about …" line the other chatbots' documents use."""
+    "If asked questions about …" line the other chatbots' documents use, then a short notice for each retired one."""
     from .cb_docx import build
-    return build(direct_items(v))
+    items = direct_items(v)
+    notices = retired_notices(v)
+    for n in notices:
+        n["position"] = len(items)
+        items.append(n)
+    return build(items)
 
 
 def source_state(db: Session, bot: Chatbot) -> dict:
@@ -727,8 +756,9 @@ def feed_sections(db: Session, bot: Chatbot, v) -> list[dict]:
     """[{opener, title, entry_id, article_id, number}] for the version the chatbot reads, in document order."""
     from .cb_docx import opener_of
     if bot.direct_feed:
-        return [{"opener": opener_of(it), "title": it["title"], "entry_id": None, "article_id": it["entry_id"], "number": it.get("number")}
-                for it in direct_items(v)]
+        return [{"opener": opener_of(it), "title": it["title"], "entry_id": None, "article_id": it["entry_id"], "number": it.get("number"),
+                 **({"retired": True} if it.get("state") == "Retired" else {})}
+                for it in direct_items(v) + retired_notices(v)]       # the same blocks, in the same order, as the document
     items = sorted(v.items, key=lambda i: (i.get("position", 0), i["entry_id"]))
     ids = {it.get("article_id") for it in items if it.get("article_id")}
     numbers = dict(db.execute(select(SnArticle.id, SnArticle.number).where(SnArticle.id.in_(ids))).all()) if ids else {}
