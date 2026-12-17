@@ -816,4 +816,6 @@ def publish_version(db: Session, bot: Chatbot, note: str, actor: str) -> CbVersi
     record(db, bot.id, "published", actor, f"Published chatbot KB version {v.number}: {st['added']} added, {st['modified']} modified, "
            f"{st['removed']} removed ({st['total']} entries)", version=v.number)
     db.commit()
+    from .web_agent import after_release      # a knowledge base with a web chatbot is linked to it at its first version
+    after_release(db, bot, actor)
     return v

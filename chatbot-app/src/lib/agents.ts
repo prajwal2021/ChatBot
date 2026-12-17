@@ -48,14 +48,19 @@ const AGENT_META: Record<string, AgentMeta> = {
   },
 };
 
-export function getAgentMeta(agentId: string, displayName?: string): AgentMeta {
+/** A chatbot spun up in KB Curation sends its own welcome line and starter questions (GET /agents). */
+export function getAgentMeta(
+  agentId: string,
+  displayName?: string,
+  extra?: { tagline?: string; suggestions?: string[] },
+): AgentMeta {
   const known = AGENT_META[agentId];
   if (known) return known;
   const label = displayName || agentId;
   return {
     label,
     assistantName: `${label} Assistant`,
-    tagline: "Ask a question and I'll answer from the official knowledge base.",
-    suggestions: [],
+    tagline: extra?.tagline || "Ask a question and I'll answer from the official knowledge base.",
+    suggestions: (extra?.suggestions ?? []).map((q) => ({ title: q.length > 28 ? `${q.slice(0, 27)}…` : q, prompt: q })),
   };
 }

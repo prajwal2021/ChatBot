@@ -104,7 +104,8 @@ export default function AgentChatPage() {
   const scrollRef = useRef<HTMLDivElement>(null);
   const nearBottomRef = useRef(true);
 
-  const meta = getAgentMeta(agentId, displayName);
+  const [extra, setExtra] = useState<{ tagline?: string; suggestions?: string[] }>({});
+  const meta = getAgentMeta(agentId, displayName, extra);
 
   const toggleSidebar = useCallback(() => {
     setSidebarCollapsed((v) => {
@@ -117,13 +118,18 @@ export default function AgentChatPage() {
   useEffect(() => {
     fetch(`${API_URL}/agents`)
       .then((r) => r.json())
-      .then((agents: { id: string; display_name: string; kb_last_updated?: string | null; handoff?: boolean }[]) => {
+      .then((agents: { id: string; display_name: string; kb_last_updated?: string | null; handoff?: boolean; dynamic?: boolean; tagline?: string; suggestions?: string[] }[]) => {
         const found = agents.find((a) => a.id === agentId);
         if (!found) {
           router.replace("/");
           return;
         }
         setDisplayName(found.display_name);
+        if (found.dynamic) {
+          // a chatbot spun up in KB Curation: its own welcome line, starter questions and tab title
+          setExtra({ tagline: found.tagline, suggestions: found.suggestions });
+          document.title = found.display_name;
+        }
         setCanHandoff(Boolean(found.handoff));
         if (found.kb_last_updated) {
           setKbLastUpdated(

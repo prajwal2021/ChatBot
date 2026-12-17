@@ -1168,6 +1168,8 @@ def publish_version(db: Session, bot: Chatbot, note: str, actor: str) -> SnVersi
     record(db, bot.id, "published", actor, f"Released ServiceNow version {v.number}: {st.get('added', 0)} added, {st.get('modified', 0)} modified, "
            f"{st.get('removed', 0)} removed ({st.get('total', 0)} articles)", version=v.number)
     db.commit()
+    from .web_agent import after_release      # a knowledge base with a web chatbot is linked to it at its first version
+    after_release(db, bot, actor)
     return v
 
 

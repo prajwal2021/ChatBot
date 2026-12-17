@@ -1,6 +1,6 @@
 "use client";
 import { NoticeBell } from "@/components/notices";
-import { BookOpenCheck, ChartColumn, Check, ChevronDown, ChevronsUpDown, GitCompareArrows, Globe, History, Info, Link2, ListChecks, LogOut, Plus, Rocket, Settings, UserRound, Users, Bot as BotIcon, ExternalLink, LayoutDashboard, LayoutGrid, LifeBuoy, Lock, MessagesSquare, Orbit, Radar, ShieldCheck, Waypoints, Search, Phone } from "lucide-react";
+import { BookOpenCheck, ChartColumn, Check, ChevronDown, ChevronsUpDown, GitCompareArrows, Globe, History, Info, Link2, ListChecks, LogOut, Plus, Rocket, Settings, UserRound, Users, Bot as BotIcon, ExternalLink, LayoutDashboard, LayoutGrid, LifeBuoy, Lock, MessagesSquare, Orbit, Radar, ShieldCheck, Waypoints, Search, Phone, MessageSquareText } from "lucide-react";
 import Link from "next/link";
 import { useParams, usePathname, useRouter } from "next/navigation";
 import { useEffect, useRef, useState, type ReactNode } from "react";
@@ -51,6 +51,7 @@ const NAV: { group?: string; items: { href: string; label: string; icon: typeof 
     { href: "/chatbot/links", label: "Categories and links", icon: Link2 },
     { href: "/chatbot/checks", label: "Release check", icon: ShieldCheck },
     { href: "/chatbot/publish", label: "Publish", icon: Rocket, badge: "pub" },
+    { href: "/chatbot/web", label: "Web chatbot", icon: MessageSquareText },
     { href: "/chatbot/voice", label: "Voice agent", icon: Phone, admin: true },
   ] },
 ];
@@ -140,7 +141,7 @@ export function Shell({ children }: { children: ReactNode }) {
         <nav className="scroll-thin flex-1 overflow-y-auto px-3 pb-3">
           {/* a chatbot that reads the release itself still shows its chatbot KB, without the review and publish steps */}
           {/* the chatbot KB spans every category, so someone limited to a few categories does not get its menu */}
-          {NAV.filter((g) => g.group !== "Chatbot" || current?.whole !== false).map((g) => (g.group === "Chatbot" && current?.direct_feed ? { ...g, items: g.items.filter((it) => ["/chatbot", "/chatbot/voice"].includes(it.href)) } : g)).map((g, gi) => (
+          {NAV.filter((g) => g.group !== "Chatbot" || current?.whole !== false).map((g) => (g.group === "Chatbot" && current?.direct_feed ? { ...g, items: g.items.filter((it) => ["/chatbot", "/chatbot/web", "/chatbot/voice"].includes(it.href)) } : g)).map((g, gi) => (
             <div key={gi} className="mt-3">
               {g.group && <div className="px-2.5 pb-1 text-[11px] font-medium uppercase tracking-wider text-neutral-500">{g.group}</div>}
               {g.items.filter((it) => (!it.admin || me?.is_admin) && (!it.whole || current?.whole !== false)).map((it) => {
@@ -210,20 +211,34 @@ export function Shell({ children }: { children: ReactNode }) {
         <main className="scroll-thin min-w-0 flex-1 overflow-y-auto">{children}</main>
       </TryChatProvider>
 
-      {adding && <NewBot onClose={() => setAdding(false)} onDone={(k) => { setAdding(false); reload(); router.push(`/${k}/servicenow`); toast("Knowledge base created."); }} />}
+      {adding && <NewBot onClose={() => setAdding(false)} onDone={(k, chatbot) => { setAdding(false); reload(); router.push(chatbot ? `/${k}/chatbot/web` : `/${k}/servicenow`); toast("Knowledge base created."); }} />}
     </div>
   );
 }
 
-function NewBot({ onClose, onDone }: { onClose: () => void; onDone: (key: string) => void }) {
+type CopyCat = { id: number; path: string; depth: number; total: number; published: number };
+
+/** A new knowledge base: empty, or started from a category of another one (its articles, sub-categories and web pages).
+ *  Then, if asked, straight on to setting up the chatbot that answers from it. */
+function NewBot({ onClose, onDone }: { onClose: () => void; onDone: (key: string, chatbot: boolean) => void }) {
   const [name, setName] = useState("");
+  const [description, setDescription] = useState("");
+  const [direct, setDirect] = useState(true);
+  const [from, setFrom] = useState("");
+  const [cat, setCat] = useState("");
+  const [chatbot, setChatbot] = useState(true);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
+  const { data: bots } = useApi<Bot[]>("/api/chatbots");
+  const cats = useApi<{ categories: CopyCat[] }>(from ? `/api/chatbots/${from}/servicenow/categories` : null);
   const save = async () => {
     setBusy(true);
+    setErr("");
     try {
-      const r = await api<{ key: string }>("/api/chatbots", { body: { name, urls: [] } });
-      onDone(r.key);
+      const r = await api<{ key: string }>("/api/chatbots", {
+        body: { name, description, urls: [], direct_feed: direct, copy_from: from && cat ? from : "", copy_category_id: from && cat ? Number(cat) : null },
+      });
+      onDone(r.key, chatbot);
     } catch (e) {
       setErr((e as Error).message);
     } finally {
@@ -231,10 +246,37 @@ function NewBot({ onClose, onDone }: { onClose: () => void; onDone: (key: string
     }
   };
   return (
-    <Modal title="New knowledge base" onClose={onClose} footer={<><Button onClick={onClose}>Cancel</Button><Button variant="primary" busy={busy} disabled={!name.trim()} onClick={save}>Create knowledge base</Button></>}>
-      <p className="mb-4 text-sm text-muted">Each knowledge base has its own articles, To do list and releases, and a chatbot that answers from it.</p>
+    <Modal title="New knowledge base" width="max-w-lg" onClose={onClose}
+      footer={<><Button onClick={onClose}>Cancel</Button><Button variant="primary" busy={busy} disabled={!name.trim() || (!!from && !cat)} onClick={save}>Create knowledge base</Button></>}>
+      <p className="mb-4 text-sm text-muted">Each knowledge base has its own articles, To do list and releases, and can have a chatbot that answers from it.</p>
       <Label>Name</Label>
-      <input autoFocus className={inputCls} placeholder="e.g. TTU Graduate School" value={name} onChange={(e) => setName(e.target.value)} />
+      <input autoFocus className={inputCls} placeholder="e.g. Career Learning Academy" value={name} onChange={(e) => setName(e.target.value)} />
+      <div className="mt-3"><Label>Description <span className="font-normal text-muted">(optional)</span></Label></div>
+      <input className={inputCls} placeholder="What it is about, in one line" value={description} onChange={(e) => setDescription(e.target.value)} />
+      <div className="mt-3"><Label>Start from <span className="font-normal text-muted">(optional)</span></Label></div>
+      <div className="space-y-2">
+        <select aria-label="Knowledge base to start from" className={inputCls} value={from} onChange={(e) => { setFrom(e.target.value); setCat(""); }}>
+          <option value="">Empty</option>
+          {bots?.filter((b) => b.whole).map((b) => <option key={b.key} value={b.key}>{b.name}</option>)}
+        </select>
+        {from && (
+          <select aria-label="Category to copy" className={inputCls} value={cat} onChange={(e) => setCat(e.target.value)}>
+            <option value="">{cats.data ? "Choose a category…" : "Loading…"}</option>
+            {cats.data?.categories.map((c) => <option key={c.id} value={c.id}>{"\u00a0\u00a0".repeat(c.depth)}{c.path.split(" > ").pop()} ({c.published} published)</option>)}
+          </select>
+        )}
+      </div>
+      {from && <p className="mt-1 text-xs text-muted">The category is copied with its articles, sub-categories and watched web pages, as they are now. The original stays as it is.</p>}
+      <div className="mt-3"><Label>Its chatbot answers from</Label></div>
+      <div className="space-y-1.5 text-[13px]">
+        <label className="flex cursor-pointer items-start gap-2"><input type="radio" className="mt-0.5" checked={direct} onChange={() => setDirect(true)} />
+          <span><b>Each release</b> <span className="text-muted">— every published article that isn&apos;t Internal only. Simplest.</span></span></label>
+        <label className="flex cursor-pointer items-start gap-2"><input type="radio" className="mt-0.5" checked={!direct} onChange={() => setDirect(false)} />
+          <span><b>Its own chatbot KB</b> <span className="text-muted">— a shorter copy reviewed in Chatbot review, as for TTU Online and K-12.</span></span></label>
+      </div>
+      <label className="mt-4 flex cursor-pointer items-center gap-2 text-[13px]">
+        <input type="checkbox" checked={chatbot} onChange={(e) => setChatbot(e.target.checked)} /> Set up its chatbot next
+      </label>
       {err && <p className="mt-3 text-sm text-orange-600">{err}</p>}
     </Modal>
   );

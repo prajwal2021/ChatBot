@@ -637,3 +637,24 @@ from . import signal_models  # noqa: E402,F401  (Signal: gaps from AgentScope, b
 from . import gate_models  # noqa: E402,F401  (release check: test questions and checks per chatbot)
 from . import notice_models  # noqa: E402,F401  (the bell: what each person should know about)
 from . import voice_models  # noqa: E402,F401  (the ElevenLabs voice agent tied to a knowledge base)
+
+
+class WebAgent(Base):
+    """A web chatbot spun up for one knowledge base: how it introduces itself and what it covers. It answers from that
+    knowledge base (the latest release, or the published chatbot KB) through the same feed as the built-in chatbots;
+    the chatbot server reads the list of these (GET /api/chatbot-feed) and serves each at /chatbot/chat/<key>."""
+    __tablename__ = "web_agents"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    chatbot_id: Mapped[int] = mapped_column(ForeignKey("chatbots.id", ondelete="CASCADE"), unique=True)
+    display_name: Mapped[str] = mapped_column(String(120))
+    tagline: Mapped[str] = mapped_column(Text, default="")          # one line under the welcome heading
+    greeting: Mapped[str] = mapped_column(Text, default="")         # its answer to "hi"
+    covers: Mapped[str] = mapped_column(Text, default="")           # what it answers about, in plain words (becomes its rules)
+    contact_phone: Mapped[str] = mapped_column(String(40), default="")
+    contact_email: Mapped[str] = mapped_column(String(160), default="")
+    contact_url: Mapped[str] = mapped_column(Text, default="")
+    suggestions: Mapped[list] = mapped_column(JSONB, default=list)  # starter questions on an empty chat
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_by: Mapped[str] = mapped_column(String(80), default="unknown")
+    created_at: Mapped[datetime] = mapped_column(TS, default=now)
+    updated_at: Mapped[datetime] = mapped_column(TS, default=now, onupdate=now)

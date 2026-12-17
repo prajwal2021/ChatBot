@@ -16,7 +16,7 @@ from pydantic import BaseModel
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.orm import Session
 
-from . import ai, assistant, categorize, cb_api, chat_test, support, chatbot_kb, docgen, gdocs, pipeline, publish, review, scope, servicenow, sn_api, personal, team, orbit_api, orbit_connect, work_api, signal_api, gate, signal_loop, notices, everything, voice
+from . import ai, assistant, categorize, cb_api, chat_test, support, chatbot_kb, docgen, gdocs, pipeline, publish, review, scope, servicenow, sn_api, personal, team, orbit_api, orbit_connect, work_api, signal_api, gate, signal_loop, notices, everything, voice, web_agent
 from .config import DATA_DIR, EXTRA_ORIGINS, WEB_ORIGIN
 from .crawler import canon
 from .db import Base, SessionLocal, engine, get_db
@@ -167,6 +167,8 @@ app.include_router(notices.router)       # the bell: notices for the signed-in p
 app.include_router(signal_loop.router)   # Signal's loop: topic → article draft → asked again after publish
 app.include_router(signal_api.router)  # Signal: what the assistants couldn't answer, by topic, from AgentScope
 app.include_router(gate.router)         # release check: test questions run against a KB version before publishing
+app.include_router(web_agent.router)    # spin up a web chatbot for a knowledge base
+app.include_router(web_agent.feed)      # the chatbot server reads the list of those chatbots here, with the feed token
 
 
 class LoginIn(BaseModel):
@@ -318,6 +320,8 @@ class ChatbotIn(BaseModel):
     urls: list[str] = []
     key: str = ""                 # short name used in addresses; made from the name when empty
     direct_feed: bool = False     # the live chatbot reads the latest release itself (no separate chatbot KB)
+    copy_from: str = ""           # start from a category of another knowledge base (its key)...
+    copy_category_id: int | None = None   # ...this one, with its articles, sub-categories and watched web pages
 
 
 @api.get("/api/chatbots")
@@ -342,7 +346,7 @@ def chatbots(user: User = Depends(current_user), db: Session = Depends(get_db)):
 
 
 @api.post("/api/chatbots")
-def add_chatbot(b: ChatbotIn, _: User = Depends(require_admin), db: Session = Depends(get_db)):
+def add_chatbot(b: ChatbotIn, user: User = Depends(require_admin), db: Session = Depends(get_db)):
     key = re.sub(r"[^a-z0-9]+", "-", (b.key or b.name).lower()).strip("-")[:40]
     if not key:
         raise HTTPException(400, "Give the chatbot a name.")
@@ -351,11 +355,21 @@ def add_chatbot(b: ChatbotIn, _: User = Depends(require_admin), db: Session = De
     bad = [u for u in b.urls if u.strip() and not canon(u)]
     if bad:
         raise HTTPException(400, f"Not a valid URL: {bad[0]}")
+    src_bot = src_cat = None
+    if b.copy_from or b.copy_category_id:
+        src_bot = db.scalar(select(Chatbot).where(Chatbot.key == b.copy_from))
+        src_cat = db.get(SnCategory, b.copy_category_id) if b.copy_category_id else None
+        if not src_bot or not src_cat or src_cat.chatbot_id != src_bot.id:
+            raise HTTPException(400, "Pick a category of the knowledge base to start from.")
     bot = create_chatbot(db, key, b.name.strip(), b.description.strip(), [u for u in b.urls if u.strip()])
     if b.direct_feed:
         bot.direct_feed = True
         db.commit()
-    return {"key": bot.key, "name": bot.name, "direct_feed": bool(bot.direct_feed)}
+    copied = None
+    if src_bot and src_cat:
+        from .sn_copy import copy_subtree
+        copied = copy_subtree(db, src_bot, src_cat.sys_id, bot, user.name, include_root=True)
+    return {"key": bot.key, "name": bot.name, "direct_feed": bool(bot.direct_feed), "copied": copied}
 
 
 @api.get("/api/chatbots/{key}/overview")
