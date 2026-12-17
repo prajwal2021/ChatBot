@@ -53,7 +53,8 @@ export default function WebChatbotPage() {
     { done: d.published > 0, title: "Articles in the knowledge base",
       note: d.published ? <>{d.published} published. <Link href={`/${bot}/servicenow/kb`} className="underline">Knowledge base</Link></> : <>Write or copy articles and publish them. <Link href={`/${bot}/servicenow/kb`} className="underline">Knowledge base</Link></> },
     { done: d.version !== null, title: d.direct ? "A release" : "A published chatbot KB version",
-      note: d.version !== null ? <>Version {d.version}, {d.entries} {d.direct ? "articles" : "entries"} the chatbot can read{d.full_kb ? "" : " (large: answered from the best-matching articles)"}.</> : <>{d.direct ? "Release" : "Publish"} a version so the chatbot has something to read. <Link href={releasePage} className="underline">{d.direct ? "Release" : "Publish"}</Link></> },
+      note: d.version !== null ? <>Version {d.version}, {d.entries} {d.direct ? "articles" : "entries"} the chatbot can read{d.full_kb ? "" : " (large: answered from the best-matching articles)"}.</> : d.direct ? <>Release a version so the chatbot has something to read. <Link href={releasePage} className="underline">Release</Link></>
+        : <>Approve its entries in <Link href={`/${bot}/chatbot/review`} className="underline">Chatbot review</Link>, then run the <Link href={`/${bot}/chatbot/checks`} className="underline">release check</Link> and publish.</> },
     { done: d.builtin || !!a?.enabled, title: "The chatbot",
       note: d.builtin ? "Built into the chatbot server." : a ? (a.enabled ? <>“{a.display_name}”, set up by {a.created_by}.</> : "Set up, but turned off.") : "Fill in the form below." },
     { done: d.feed_on, title: "Linked to this knowledge base",

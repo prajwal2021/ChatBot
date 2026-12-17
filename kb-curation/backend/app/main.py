@@ -319,7 +319,7 @@ class ChatbotIn(BaseModel):
     description: str = ""
     urls: list[str] = []
     key: str = ""                 # short name used in addresses; made from the name when empty
-    direct_feed: bool = False     # the live chatbot reads the latest release itself (no separate chatbot KB)
+    direct_feed: bool = False     # the live chatbot reads the latest release itself (no separate chatbot KB), as LMS does
     copy_from: str = ""           # start from a category of another knowledge base (its key)...
     copy_category_id: int | None = None   # ...this one, with its articles, sub-categories and watched web pages
 
@@ -369,6 +369,8 @@ def add_chatbot(b: ChatbotIn, user: User = Depends(require_admin), db: Session =
     if src_bot and src_cat:
         from .sn_copy import copy_subtree
         copied = copy_subtree(db, src_bot, src_cat.sys_id, bot, user.name, include_root=True)
+        if not bot.direct_feed:          # its own chatbot KB: the copied articles wait in Chatbot review, as new ones would
+            copied["chatbot_review"] = chatbot_kb.propose_published(db, bot, user.name)
     return {"key": bot.key, "name": bot.name, "direct_feed": bool(bot.direct_feed), "copied": copied}
 
 

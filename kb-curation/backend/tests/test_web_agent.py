@@ -135,3 +135,57 @@ def test_bad_input_and_feed_token(env, api_client, feed_on):
     assert api_client.get("/api/chatbot-feed", headers={"X-Feed-Token": "wrong"}).status_code == 403
     r = api_client.post("/api/chatbots", json={"name": "Bad copy", "copy_from": "k12", "copy_category_id": 999999})
     assert r.status_code == 400
+
+
+def test_new_kb_works_like_ttu_online(env, api_client, feed_on):
+    """A new knowledge base has its own chatbot KB: the copied articles wait in Chatbot review, then a published
+    chatbot KB version links its web chatbot."""
+    from app import chatbot_kb as cb
+    from app.models import CbEntry, Chatbot
+    s, src_bot, sn = env
+    cla = _source_kb(s, src_bot)
+    r = api_client.post("/api/chatbots", json={"name": "Career Learning Academy", "copy_from": src_bot.key, "copy_category_id": cla.id})
+    assert r.status_code == 200, r.text
+    assert r.json()["direct_feed"] is False and r.json()["copied"]["chatbot_review"] == 1
+    kb = s.query(Chatbot).filter_by(key="career-learning-academy").one()
+    assert [(e.status, e.p_kind, e.p_title) for e in s.query(CbEntry).filter_by(chatbot_id=kb.id)] == [("proposed", "new", "Career Learning Academy")]
+    api_client.put("/api/chatbots/career-learning-academy/web-agent", json={"display_name": "Career Learning Academy"})
+    assert not api_client.get("/api/chatbots/career-learning-academy/web-agent").json()["feed_on"]
+
+    cb.approve(s, s.query(CbEntry).filter_by(chatbot_id=kb.id).one(), "Pat")               # Chatbot review
+    assert api_client.get("/api/chatbots/career-learning-academy/release-check").json()["ok"]  # no test questions: not required
+    assert api_client.post("/api/chatbots/career-learning-academy/chatbot/publish", json={"note": "first"}).json()["number"] == 1
+    st = api_client.get("/api/chatbots/career-learning-academy/web-agent").json()
+    assert st["feed_on"] and st["version"] == 1 and not st["direct"]
+    assert _feed(api_client, "/career-learning-academy").json()["enabled"]
+
+
+def test_a_kb_reading_releases_gets_its_own_chatbot_kb(env, api_client, feed_on):
+    """Career Learning Academy was made reading each release: it gets its own chatbot KB, version 1 published at once
+    with the same articles, so its live chatbot keeps answering."""
+    from app import chatbot_kb as cb
+    from app.models import Chatbot, SnArticle
+    s, src_bot, sn = env
+    cla = _source_kb(s, src_bot)
+    api_client.post("/api/chatbots", json={"name": "Career Learning Academy", "direct_feed": True, "copy_from": src_bot.key, "copy_category_id": cla.id})
+    kb = s.query(Chatbot).filter_by(key="career-learning-academy").one()
+    s.add(SnArticle(chatbot_id=kb.id, status="published", number="KB2", title="Staff notes", content="Internal only.", sn_content="x", labels=["Internal only"]))
+    s.commit()
+    api_client.put("/api/chatbots/career-learning-academy/web-agent", json={"display_name": "Career Learning Academy"})
+    sn.publish_version(s, kb, "First release", "Pat")
+    assert _feed(api_client, "/career-learning-academy").json()["enabled"]
+
+    v = cb.own_chatbot_kb(s, kb, "Pat")
+    s.refresh(kb)
+    assert not kb.direct_feed and v.number == 1 and [i["title"] for i in v.items] == ["Career Learning Academy"]
+    status = _feed(api_client, "/career-learning-academy").json()
+    assert status["enabled"] and status["version"] == 1 and status["entries"] == 1
+    from docx import Document
+    doc = _feed(api_client, "/career-learning-academy/document")
+    assert "806-555-0199" in "\n".join(p.text for p in Document(io.BytesIO(doc.content)).paragraphs)
+    # from now on its menus and Home look like TTU Online's: chatbot review and publishing
+    me = {b["key"]: b for b in api_client.get("/api/chatbots").json()}
+    assert me["career-learning-academy"]["direct_feed"] is False
+    assert api_client.get("/api/chatbots/career-learning-academy/home").json()["chatbot"]["direct"] is False
+    with pytest.raises(cb.CbError):
+        cb.own_chatbot_kb(s, kb, "Pat")
