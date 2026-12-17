@@ -1,5 +1,5 @@
 "use client";
-import { ArrowRight, BookOpenCheck, Bot, CheckCircle2, Globe, ListChecks, Lock, LogOut, Maximize2, Orbit, Plus, Rocket } from "lucide-react";
+import { ArrowRight, BookOpenCheck, Bot, CheckCircle2, ExternalLink, Globe, ListChecks, Lock, LogOut, Maximize2, Orbit, Plus, Rocket } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState, type ReactNode } from "react";
@@ -17,6 +17,7 @@ type Kb = {
   last_import: string | null;
   chatbot: { direct: boolean; entries: number; waiting: number; unpublished: number; version: { number: number; at: string; entries: number } | null; feed_on: boolean } | null;
   recent: { id: number; summary: string; actor: string; at: string }[];
+  chat_url: string | null;      // where people chat with its chatbot
 };
 type Overview = {
   user: string; is_admin: boolean; kbs: Kb[];
@@ -191,9 +192,17 @@ function KbCard({ k, admin }: { k: Kb; admin: boolean }) {
           </>} />}
       </div>
       {k.recent[0] && <p className="mt-2 truncate border-t border-line px-2 pt-3 text-xs text-muted" title={k.recent[0].summary}>Latest: {k.recent[0].summary} · {ago(k.recent[0].at)}</p>}
-      <Link href={`${base}/home`} className="mt-3 flex items-center justify-center gap-1.5 rounded-xl border border-line py-2 text-[13px] font-medium hover:bg-subtle">
-        Open {k.name} <ArrowRight className="size-3.5" />
-      </Link>
+      <div className="mt-3 flex gap-2">
+        <Link href={`${base}/home`} className="flex flex-1 items-center justify-center gap-1.5 rounded-xl border border-line py-2 text-[13px] font-medium hover:bg-subtle">
+          Open {k.name} <ArrowRight className="size-3.5" />
+        </Link>
+        {k.chat_url && (
+          <a href={k.chat_url} target="_blank" rel="noreferrer" title={k.chat_url}
+            className="flex items-center justify-center gap-1.5 rounded-xl border border-line px-3 py-2 text-[13px] font-medium hover:bg-subtle">
+            <Bot className="size-3.5" /> Chatbot <ExternalLink className="size-3 text-neutral-500" />
+          </a>
+        )}
+      </div>
     </section>
   );
 }

@@ -274,3 +274,105 @@ def test_unstable_on_both_is_not_worse(gate, monkeypatch):
     run = GateRun(status="done", results=out, baseline_id=None)
     g._tally(run, base)
     assert run.regressions == 0 and all(x.get("varies_on_both") for x in run.results)
+
+
+def test_check_then_publish_when_it_passes(kb, gate, env, monkeypatch):  # noqa: F811
+    """Release check first: a check started with publish publishes the draft once it passes, and only then."""
+    g, _ = gate
+    s, bot, cb = kb["s"], kb["bot"], kb["cb"]
+    from app.models import Activity, CbEntry, CbVersion
+
+    cb.publish_version(s, bot, "v1", "Pat")
+    c, app = _client(env)
+    base = "/api/chatbots/k12/release-check"
+    try:
+        assert c.post(f"{base}/questions", json={"question": "How late can I get a refund?", "reference": "No refunds after 30 days."}).status_code == 200
+        # a change that keeps the answer right: the check passes and publishes version 2 with the note
+        _publish_change(kb, kb["art"], "Refund Policy", kb["art"].content + " Refunds go back to the card used.")
+        cb.approve(s, s.query(CbEntry).filter_by(sn_article_id=kb["art"].id).one(), "Sam")
+        runs = g.start(s, bot, "Admin", background=False, publish=True, note="Card refunds")
+        s.expire_all()
+        draft = runs[-1]
+        assert (draft.target, draft.status, draft.regressions) == ("draft", "done", 0)
+        v = s.query(CbVersion).filter_by(chatbot_id=bot.id).order_by(CbVersion.number.desc()).first()
+        assert (v.number, v.note, v.created_by) == (2, "Card refunds", "Admin")
+        st = c.get(base).json()
+        assert st["changed"] is False and st["publish_after"] is None
+        assert st["last"]["publish"] == {"published": 2, "message": "Version 2 was published after the check passed."}
+
+        # a change that makes an answer worse: checked, not published, and said why
+        _publish_change(kb, kb["art"], "Refund Policy", kb["art"].content.replace("30 days", "14 days"))
+        cb.approve(s, s.query(CbEntry).filter_by(sn_article_id=kb["art"].id).one(), "Sam")
+        r = c.post(f"{base}/runs", json={"publish": True, "note": "14 days"})
+        assert r.status_code == 200
+        import time
+        for _ in range(100):                                   # the API runs it in the background
+            st = c.get(base).json()
+            if not st["running"] and st["last"] and st["last"].get("publish"):
+                break
+            time.sleep(0.05)
+        assert st["changed"] is True and st["ok"] is False
+        assert st["last"]["publish"]["published"] is None and "Not published" in st["last"]["publish"]["message"]
+        assert s.query(CbVersion).filter_by(chatbot_id=bot.id).count() == 2
+        assert s.query(Activity).filter_by(action="release_check_publish_skipped").count() == 1
+        # a plain check (no publish) is still started with no body at all
+        seen = {}
+        monkeypatch.setattr(g, "start", lambda db, b, who, **kw: seen.update(kw) or [])
+        assert c.post(f"{base}/runs").status_code == 200 and seen == {"publish": False, "note": ""}
+    finally:
+        app.dependency_overrides.clear()
+
+
+def test_publish_after_skips_a_draft_that_changed_during_the_check(kb, gate, env, monkeypatch):  # noqa: F811
+    g, _ = gate
+    s, bot, cb = kb["s"], kb["bot"], kb["cb"]
+    from app.gate_models import GateQuestion
+    from app.models import CbEntry, CbVersion
+
+    cb.publish_version(s, bot, "v1", "Pat")
+    s.add(GateQuestion(chatbot_id=bot.id, question="How late can I get a refund?", reference="No refunds after 30 days."))
+    s.commit()
+    _publish_change(kb, kb["art"], "Refund Policy", kb["art"].content + " Refunds go back to the card used.")
+    cb.approve(s, s.query(CbEntry).filter_by(sn_article_id=kb["art"].id).one(), "Sam")
+    real = g.publish_if_passed
+
+    def edit_then_publish(bot_id):
+        _publish_change(kb, kb["art"], "Refund Policy", kb["art"].content + " Allow 10 days.")    # edited while checking
+        cb.approve(s, s.query(CbEntry).filter_by(sn_article_id=kb["art"].id).one(), "Sam")
+        return real(bot_id)
+
+    monkeypatch.setattr(g, "publish_if_passed", edit_then_publish)
+    runs = g.start(s, bot, "Admin", background=False, publish=True)
+    assert "changed while it was being checked" in g._publish_outcome[runs[-1].id]["message"]
+    assert s.query(CbVersion).filter_by(chatbot_id=bot.id).count() == 1
+
+
+def test_add_several_questions_and_delete(kb, env):  # noqa: F811
+    from app.gate_models import GateQuestion
+    from app.models import Activity
+    c, app = _client(env)
+    base = "/api/chatbots/k12/release-check/questions"
+    s = kb["s"]
+    try:
+        # one bad row: nothing is added, and the row is named
+        r = c.post(f"{base}/bulk", json={"questions": [{"question": "When do classes start?", "reference": "August 25."},
+                                                        {"question": "Where is the gym?"}]})
+        assert r.status_code == 400 and r.json()["detail"].startswith("Question 2:")
+        assert s.query(GateQuestion).count() == 0
+        r = c.post(f"{base}/bulk", json={"questions": [{"question": "When do classes start?", "reference": "August 25."},
+                                                        {"question": "What's the weather?", "expect": "decline"},
+                                                        {"question": "Who do I call for transcripts?", "reference": "The Registrar, 806-742-3661."}]})
+        assert r.status_code == 200 and [q["question"] for q in r.json()][0] == "When do classes start?"
+        assert c.post(f"{base}/bulk", json={"questions": [{"question": "when do classes start?", "reference": "x"}]}).status_code == 400  # already there
+        assert c.post(f"{base}/bulk", json={"questions": []}).status_code == 422
+        qs = c.get(base).json()
+        assert len(qs) == 3
+        # edit, then delete
+        qid = qs[0]["id"]
+        assert c.patch(f"{base}/{qid}", json={"reference": "August 26."}).json()["reference"] == "August 26."
+        assert c.delete(f"{base}/{qid}").json() == {"ok": True}
+        assert c.delete(f"{base}/{qid}").status_code == 404
+        assert [q["id"] for q in c.get(base).json()] == [qs[1]["id"], qs[2]["id"]]
+        assert s.query(Activity).filter_by(action="release_check_question_deleted").count() == 1
+    finally:
+        app.dependency_overrides.clear()

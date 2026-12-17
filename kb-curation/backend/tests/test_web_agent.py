@@ -58,6 +58,7 @@ def test_kb_then_chatbot_then_link(env, api_client, feed_on):
     st = api_client.get("/api/chatbots/career-learning-academy/web-agent").json()
     assert st["agent"] is None and st["version"] is None and st["published"] == 1 and not st["builtin"]
     assert st["url"] == "https://kb.example.edu/chatbot/chat/career-learning-academy"
+    assert api_client.get("/api/chatbots/career-learning-academy/home").json()["chat_url"] is None     # no chatbot yet
 
     # 2. its chatbot: saved, listed for the chatbot server, but nothing to read until the first release
     body = {"display_name": "Career Learning Academy", "tagline": "Ask about career courses.", "greeting": "Hi! Ask me about the academy.",
@@ -74,6 +75,12 @@ def test_kb_then_chatbot_then_link(env, api_client, feed_on):
     assert "career" in a["scope_words"] and "academy" in a["scope_words"]
     assert "Career Learning Academy assistant" in a["guardrails"] and "806-555-0199" in a["guardrails"]
     assert _feed(api_client, "/career-learning-academy").json()["enabled"] is False
+    # its Home page and the all-KBs page link straight to it
+    url = "https://kb.example.edu/chatbot/chat/career-learning-academy"
+    assert api_client.get("/api/chatbots/career-learning-academy/home").json()["chat_url"] == url
+    links = {k["key"]: k["chat_url"] for k in api_client.get("/api/home").json()["kbs"]}
+    assert links["career-learning-academy"] == url
+    assert links[src_bot.key] == (f"https://kb.example.edu/chatbot/chat/{src_bot.key}" if src_bot.key in ("k12", "ttu-online", "lms") else None)
 
     # 3. the first release links them: the chatbot reads this knowledge base
     sn.publish_version(s, kb, "First release", "Pat")

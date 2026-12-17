@@ -209,7 +209,7 @@ function OwnKb() {
         <>
           <div className="mb-4 grid gap-3 sm:grid-cols-4">
             {[["Entries", d.entries, null], ["Follow a KB Curation article", d.follows_article, null],
-              ["Waiting for review", d.waiting, `/${bot}/chatbot/review`], ["Not published yet", d.unpublished, `/${bot}/chatbot/publish`]].map(([l, n, href]) => {
+              ["Waiting for review", d.waiting, `/${bot}/chatbot/review`], ["Not published yet", d.unpublished, `/${bot}/chatbot/checks`]].map(([l, n, href]) => {
               const body = <><p className="text-xs text-muted">{l}</p><p className="mt-0.5 text-xl font-semibold tabular-nums">{n}</p></>;
               return href ? <Link key={l as string} href={href as string} className="rounded-2xl border border-line bg-white px-4 py-3 hover:border-neutral-300">{body}</Link>
                 : <div key={l as string} className="rounded-2xl border border-line bg-white px-4 py-3">{body}</div>;

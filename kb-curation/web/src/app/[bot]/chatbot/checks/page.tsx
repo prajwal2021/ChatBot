@@ -1,8 +1,9 @@
 "use client";
-import { AlertTriangle, CheckCircle2, CircleSlash, Loader2, Pencil, Play, Plus, ShieldCheck, XCircle } from "lucide-react";
+import { AlertTriangle, ArrowRight, CheckCircle2, CircleSlash, Loader2, Pencil, Play, Plus, Rocket, ShieldCheck, Trash2, XCircle } from "lucide-react";
 import Link from "next/link";
 import { Suspense, useState } from "react";
 import { api, useApi } from "@/lib/api";
+import type { CbDraft, CbVersion } from "@/lib/cb";
 import type { GateQuestion, GateResult, GateRun, GateState } from "@/lib/gate";
 import { runLabel, unclear } from "@/lib/gate";
 import { useBot } from "@/components/shell";
@@ -38,10 +39,11 @@ function Inner() {
   return (
     <Page>
       <PageHeader title="Release check"
-        description="Before a chatbot KB version is published, the chatbot answers these test questions with it, the way it would answer students, and each answer is compared with the live version. Publishing waits while answers that were right get worse."
-        actions={admin && <Button variant="primary" busy={busy} disabled={!s?.configured || !!s?.running || active === 0} onClick={run}><Play className="size-4" /> {s?.changed ? "Check the draft" : "Check the live version"}</Button>} />
+        description="The step before publishing. The chatbot answers these test questions with the new version, the way it would answer students, and each answer is compared with the live version. When the check passes, the version is published."
+        actions={admin && s && !s.changed && <Button busy={busy} disabled={!s.configured || !!s.running || active === 0} onClick={run}><Play className="size-4" /> Check the live version</Button>} />
       {st.error && <ErrorNote>{st.error}</ErrorNote>}
       {s && <StateBanner s={s} bot={bot} />}
+      {s && s.changed && <PublishStep bot={bot} s={s} admin={admin} active={active} onDone={() => st.reload()} />}
       <div className="mb-4 mt-6">
         <Tabs value={tab} onChange={setTab} items={[{ value: "checks", label: "Checks", count: s?.runs?.length }, { value: "questions", label: "Test questions", count: active }]} />
       </div>
@@ -71,11 +73,93 @@ function StateBanner({ s, bot }: { s: GateState; bot: string }) {
     </Banner>
   );
   const tone = !s.required ? "blue" : s.ok ? "green" : "amber";
+  const out = s.last?.publish;
+  if (out && !s.changed) return (
+    <Banner tone={out.published ? "green" : "amber"} icon={out.published ? <CheckCircle2 className="size-4" /> : <AlertTriangle className="size-4" />}>
+      <b>{out.message}</b> {out.published ? "The live chatbot picks it up at its next check." : ""}
+    </Banner>
+  );
   return (
     <Banner tone={tone} icon={s.ok ? <CheckCircle2 className="size-4" /> : <AlertTriangle className="size-4" />}>
       <b>{s.message}</b>{" "}
-      {!s.required && s.questions === 0 ? "Add test questions to turn it on." : s.changed ? <>The draft is what <Link href={`/${bot}/chatbot/publish`} className="underline">Publish</Link> would send to the chatbot.</> : `The live chatbot answers from version ${s.live_version ?? "—"}.`}
+      {!s.required && s.questions === 0 ? "Add test questions to turn it on." : s.changed ? <>The draft is what publishing would send to the chatbot. <Link href={`/${bot}/chatbot/publish`} className="underline">See the changes</Link></> : `The live chatbot answers from version ${s.live_version ?? "—"}.`}
+      {out && s.changed && <span className="mt-1 block">{out.message === `Not published: ${s.message}` ? "Nothing was published." : out.message}</span>}
     </Banner>
+  );
+}
+
+/** Release check, then publish: run the check (publishing as soon as it passes), or publish a draft that passed. */
+function PublishStep({ bot, s, admin, active, onDone }: { bot: string; s: GateState; admin: boolean; active: number; onDone: () => void }) {
+  const toast = useToast();
+  const draft = useApi<CbDraft>(`/api/chatbots/${bot}/chatbot/draft`, 15000);
+  const [note, setNote] = useState("");
+  const [after, setAfter] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const d = draft.data;
+  if (!d || d.changes.length === 0) return null;
+  const summary = [[d.counts.added, "new"], [d.counts.modified, "changed"], [d.counts.removed, "removed"]].filter(([n]) => n).map(([n, w]) => `${n} ${w}`).join(", ");
+  const passed = s.ok;                         // this draft passed, or the check isn't required for this chatbot
+  const waiting = s.running && s.publish_after;
+  const checked = !!s.last && s.last.target === "draft" && s.last.status === "done";
+  const go = async () => {
+    setBusy(true);
+    try {
+      if (passed) {
+        const v = await api<CbVersion>(`/api/chatbots/${bot}/chatbot/publish`, { body: { note } });
+        toast(`Chatbot KB version ${v.number} is published`);
+        setNote("");
+        draft.reload();
+      } else {
+        const runs = await api<GateRun[]>(`/api/chatbots/${bot}/release-check/runs`, { body: { publish: after, note } });
+        toast(after ? `Check started. Version ${d.next_version} is published as soon as it passes.`
+          : runs.length > 1 ? "Checking the live version first (the baseline), then the draft." : "Check started.");
+      }
+      onDone();
+    } catch (e) { toast((e as Error).message, true); } finally { setBusy(false); }
+  };
+  const stepCls = (on: boolean, done: boolean) => cn("flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium", done ? "bg-emerald-50 text-emerald-800" : on ? "bg-ink text-white" : "bg-neutral-100 text-neutral-500");
+  return (
+    <Card className="mt-4 p-5">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="min-w-0">
+          <p className="text-[15px] font-semibold">Version {d.next_version} is waiting to be published</p>
+          <p className="mt-0.5 text-[13px] text-muted">{summary || "Changes"} since {d.base_version ? `version ${d.base_version}` : "the start"}. <Link href={`/${bot}/chatbot/publish`} className="underline">See the changes</Link></p>
+        </div>
+        <div className="flex items-center gap-1.5">
+          <span className={stepCls(!passed, passed)}>{passed ? <CheckCircle2 className="size-3.5" /> : <ShieldCheck className="size-3.5" />} 1. Release check</span>
+          <ArrowRight className="size-3.5 text-neutral-300" />
+          <span className={stepCls(passed, false)}><Rocket className="size-3.5" /> 2. Publish</span>
+        </div>
+      </div>
+      {!admin ? <p className="mt-3 text-[13px] text-muted">An admin runs the check and publishes.</p>
+        : waiting ? (
+          <p className="mt-3 flex items-center gap-2 text-[13px]"><Loader2 className="size-4 animate-spin text-blue-600" /> Checking. Version {d.next_version} is published as soon as the check passes; if it doesn&apos;t pass, nothing is published.</p>
+        ) : s.running ? (
+          <p className="mt-3 text-[13px] text-muted">A check is running. Publish when it has passed.</p>
+        ) : (
+          <>
+            <textarea className="mt-3 h-16 w-full resize-none rounded-[10px] border border-line px-3 py-2 text-[13px] outline-none placeholder:text-neutral-400 focus:border-neutral-400"
+              placeholder="What is in this version? (optional)" value={note} onChange={(e) => setNote(e.target.value)} />
+            <div className="mt-3 flex flex-wrap items-center gap-3">
+              {passed ? (
+                <Button variant="primary" busy={busy} onClick={go}><Rocket className="size-4" /> Publish version {d.next_version}</Button>
+              ) : (
+                <>
+                  <Button variant="primary" busy={busy} disabled={!s.configured || active === 0} onClick={go}>
+                    <Play className="size-4" /> {checked ? "Check again" : "Run the release check"}{after ? ", then publish" : ""}
+                  </Button>
+                  <label className="flex cursor-pointer items-center gap-2 text-[13px]">
+                    <input type="checkbox" checked={after} onChange={(e) => setAfter(e.target.checked)} className="size-4 accent-neutral-900" />
+                    Publish version {d.next_version} when it passes
+                  </label>
+                </>
+              )}
+              {!passed && checked && <Link href={`/${bot}/chatbot/publish`} className="ml-auto text-xs text-muted underline">Publish anyway, with a reason</Link>}
+            </div>
+            {!passed && active === 0 && <p className="mt-2 text-xs text-muted">Add test questions first.</p>}
+          </>
+        )}
+    </Card>
   );
 }
 
@@ -219,6 +303,14 @@ function Questions({ bot, qs, error, reload }: { bot: string; qs?: GateQuestion[
   if (error) return <ErrorNote>{error}</ErrorNote>;
   if (!qs) return <Loading />;
   const list = qs.filter((q) => (show === "active" ? q.active : !q.active));
+  const remove = async (q: GateQuestion) => {
+    if (!window.confirm(`Delete this test question? Past checks keep their record of it.\n\n${q.question}`)) return;
+    try {
+      await api(`/api/chatbots/${bot}/release-check/questions/${q.id}`, { method: "DELETE" });
+      toast("Question deleted");
+      reload();
+    } catch (e) { toast((e as Error).message, true); }
+  };
   const toggle = async (q: GateQuestion) => {
     try {
       await api(`/api/chatbots/${bot}/release-check/questions/${q.id}`, { method: "PATCH", body: { active: !q.active } });
@@ -229,7 +321,7 @@ function Questions({ bot, qs, error, reload }: { bot: string; qs?: GateQuestion[
     <>
       <div className="mb-3 flex items-center justify-between">
         <Tabs value={show} onChange={setShow} items={[{ value: "active", label: "In use", count: qs.filter((q) => q.active).length }, { value: "off", label: "Turned off", count: qs.filter((q) => !q.active).length }]} />
-        <Button onClick={() => setEditing("new")}><Plus className="size-4" /> Add a question</Button>
+        <Button onClick={() => setEditing("new")}><Plus className="size-4" /> Add questions</Button>
       </div>
       <p className="mb-3 text-xs text-muted">Every question is answered with the whole KB, so each one adds to the cost of a check. {plural(qs.filter((q) => q.active).length, "question")} in use.</p>
       {list.length === 0 ? <Card><Empty icon={<ShieldCheck className="size-5" />} title={show === "active" ? "No test questions" : "None turned off"}>{show === "active" ? "Add questions people really ask, with what a good answer says." : undefined}</Empty></Card> : (
@@ -244,12 +336,59 @@ function Questions({ bot, qs, error, reload }: { bot: string; qs?: GateQuestion[
               {q.expect === "decline" && <Badge tone="outline">Should decline</Badge>}
               <Button size="sm" variant="ghost" onClick={() => setEditing(q)} aria-label="Edit"><Pencil className="size-3.5" /></Button>
               <Button size="sm" variant="ghost" onClick={() => toggle(q)}>{q.active ? "Turn off" : "Turn on"}</Button>
+              <Button size="sm" variant="ghost" onClick={() => remove(q)} aria-label="Delete" title="Delete"><Trash2 className="size-3.5" /></Button>
             </div>
           ))}
         </Card>
       )}
-      {editing && <QuestionModal bot={bot} q={editing === "new" ? null : editing} onClose={() => setEditing(null)} onDone={() => { setEditing(null); reload(); }} />}
+      {editing === "new" && <AddQuestions bot={bot} onClose={() => setEditing(null)} onDone={() => { setEditing(null); reload(); }} />}
+      {editing && editing !== "new" && <QuestionModal bot={bot} q={editing} onClose={() => setEditing(null)} onDone={() => { setEditing(null); reload(); }} />}
     </>
+  );
+}
+
+type Draft = { question: string; expect: "answer" | "decline"; reference: string; note: string };
+const blank = (): Draft => ({ question: "", expect: "answer", reference: "", note: "" });
+const ready = (f: Draft) => !!f.question.trim() && (f.expect === "decline" || !!f.reference.trim());
+
+/** Several new questions in one go, each with what a good answer says. */
+function AddQuestions({ bot, onClose, onDone }: { bot: string; onClose: () => void; onDone: () => void }) {
+  const toast = useToast();
+  const [rows, setRows] = useState<Draft[]>([blank()]);
+  const [busy, setBusy] = useState(false);
+  const set = (i: number, f: Partial<Draft>) => setRows((r) => r.map((x, j) => (j === i ? { ...x, ...f } : x)));
+  const filled = rows.filter((r) => r.question.trim() || r.reference.trim());
+  const save = async () => {
+    setBusy(true);
+    try {
+      const added = await api<GateQuestion[]>(`/api/chatbots/${bot}/release-check/questions/bulk`, { body: { questions: filled } });
+      toast(added.length === 1 ? "Question added" : `${added.length} questions added`);
+      onDone();
+    } catch (e) { toast((e as Error).message, true); } finally { setBusy(false); }
+  };
+  return (
+    <Modal title="Add test questions" width="max-w-2xl" onClose={onClose}
+      footer={<><Button onClick={onClose}>Cancel</Button><Button variant="primary" busy={busy} disabled={filled.length === 0 || !filled.every(ready)} onClick={save}>
+        Add {filled.length > 1 ? `${filled.length} questions` : "the question"}</Button></>}>
+      <div className="max-h-[60vh] space-y-3 overflow-y-auto pr-1">
+        {rows.map((f, i) => (
+          <div key={i} className="rounded-xl border border-line p-3">
+            <div className="mb-2 flex items-center justify-between">
+              <span className="text-xs font-medium text-muted">Question {i + 1}</span>
+              {rows.length > 1 && <button type="button" onClick={() => setRows((r) => r.filter((_, j) => j !== i))} className="text-xs text-muted hover:text-ink" aria-label={`Remove question ${i + 1}`}><Trash2 className="size-3.5" /></button>}
+            </div>
+            <input autoFocus={i === rows.length - 1} className={inputCls} value={f.question} onChange={(e) => set(i, { question: e.target.value })} placeholder="As a student or parent would ask it" aria-label={`Question ${i + 1}`} />
+            <select className={cn(inputCls, "mt-2")} value={f.expect} onChange={(e) => set(i, { expect: e.target.value as Draft["expect"] })} aria-label={`What a good answer to question ${i + 1} does`}>
+              <option value="answer">A good answer gives the facts below</option>
+              <option value="decline">A good answer says it can&apos;t help, or refers the person elsewhere</option>
+            </select>
+            {f.expect === "answer" && <textarea className={cn(inputCls, "mt-2 h-20 py-2")} value={f.reference} onChange={(e) => set(i, { reference: e.target.value })}
+              placeholder="What a good answer says: dates, fees, links, who to contact" aria-label={`What a good answer to question ${i + 1} says`} />}
+          </div>
+        ))}
+        <Button onClick={() => setRows((r) => [...r, blank()])} disabled={rows.length >= 50}><Plus className="size-4" /> Another question</Button>
+      </div>
+    </Modal>
   );
 }
 
@@ -265,9 +404,17 @@ function QuestionModal({ bot, q, onClose, onDone }: { bot: string; q: GateQuesti
       onDone();
     } catch (e) { toast((e as Error).message, true); } finally { setBusy(false); }
   };
+  const remove = async () => {
+    if (!q || !window.confirm("Delete this test question? Past checks keep their record of it.")) return;
+    try {
+      await api(`/api/chatbots/${bot}/release-check/questions/${q.id}`, { method: "DELETE" });
+      toast("Question deleted");
+      onDone();
+    } catch (e) { toast((e as Error).message, true); }
+  };
   return (
     <Modal title={q ? "Edit the test question" : "Add a test question"} width="max-w-xl" onClose={onClose}
-      footer={<><Button onClick={onClose}>Cancel</Button><Button variant="primary" busy={busy} disabled={!f.question.trim() || (f.expect === "answer" && !f.reference.trim())} onClick={save}>Save</Button></>}>
+      footer={<>{q && <Button variant="ghost" className="mr-auto text-red-700" onClick={remove}><Trash2 className="size-4" /> Delete</Button>}<Button onClick={onClose}>Cancel</Button><Button variant="primary" busy={busy} disabled={!f.question.trim() || (f.expect === "answer" && !f.reference.trim())} onClick={save}>Save</Button></>}>
       <div className="space-y-4">
         <div><Label>Question</Label><input autoFocus className={inputCls} value={f.question} onChange={(e) => setF({ ...f, question: e.target.value })} placeholder="As a student or parent would ask it" /></div>
         <div>

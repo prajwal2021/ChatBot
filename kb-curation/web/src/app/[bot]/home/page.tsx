@@ -1,5 +1,5 @@
 "use client";
-import { ArrowRight, BookOpenCheck, Bot, ChartColumn, CheckCircle2, ChevronRight, Database, FileText, Globe, ListChecks, MessagesSquare, Rocket } from "lucide-react";
+import { ArrowRight, BookOpenCheck, Bot, ChartColumn, CheckCircle2, ChevronRight, Database, ExternalLink, FileText, Globe, ListChecks, MessagesSquare, Rocket } from "lucide-react";
 import Link from "next/link";
 import type { ReactNode } from "react";
 import { useApi } from "@/lib/api";
@@ -21,6 +21,7 @@ type Home = {
   chatbot: { direct?: boolean; entries: number; waiting: number; unpublished: number; version: { number: number; at: string; entries: number } | null;
     source: { configured: boolean; checked_at: string | null; changed_at: string | null; error: string | null; feed_on: boolean; feed_ready: boolean } } | null;
   recent: { id: number; summary: string; actor: string; at: string; area: string }[];
+  chat_url: string | null;      // where people chat with this knowledge base's chatbot
 };
 
 const DECISIONS = [
@@ -109,7 +110,7 @@ function Body({ d, bot }: { d: Home; bot: string }) {
       sub={d.releases.unreleased ? "Published here, not in a release yet" : d.releases.latest ? `Everything is in release ${d.releases.latest.number}` : "No release yet"} />,
     cb && !cb.direct && <Tile key="cbr" href={`/${bot}/chatbot/review`} icon={<MessagesSquare className="size-4" />} label="Chatbot review" value={cb.waiting} accent="#8e4ec6"
       sub={cb.waiting ? "Suggested changes to the chatbot KB" : "No suggested change is waiting"} />,
-    cb && !cb.direct && <Tile key="cbp" href={`/${bot}/chatbot/publish`} icon={<Bot className="size-4" />} label="Chatbot KB to publish" value={cb.unpublished} accent={SERIES.orange}
+    cb && !cb.direct && <Tile key="cbp" href={`/${bot}/chatbot/checks`} icon={<Bot className="size-4" />} label="Chatbot KB to publish" value={cb.unpublished} accent={SERIES.orange}
       sub={cb.unpublished ? "Approved, not in a chatbot KB version yet" : cb.version ? `Everything is in version ${cb.version.number}` : "No version yet"} />,
   ].filter(Boolean);
 
@@ -118,7 +119,16 @@ function Body({ d, bot }: { d: Home; bot: string }) {
       {/* ── hello ── */}
       <section className="overflow-hidden rounded-3xl bg-gradient-to-br from-[#1a1a1a] via-[#2a0d0d] to-[#7a0c0c] px-8 py-7 text-white">
         <p className="text-sm text-white/70">{hello()}, {d.user.split(" ")[0]}</p>
-        <h1 className="mt-1 text-2xl font-semibold tracking-tight">{d.name} knowledge base</h1>
+        <div className="mt-1 flex flex-wrap items-center justify-between gap-3">
+          <h1 className="text-2xl font-semibold tracking-tight">{d.name} knowledge base</h1>
+          {d.chat_url && (
+            <a href={d.chat_url} target="_blank" rel="noreferrer" title={d.chat_url}
+              className="inline-flex items-center gap-2 rounded-xl bg-white px-3.5 py-2 text-[13px] font-medium text-ink shadow-sm hover:bg-neutral-100">
+              <Bot className="size-4" /> Open the chatbot <ExternalLink className="size-3.5 text-neutral-500" />
+            </a>
+          )}
+        </div>
+        {d.chat_url && <p className="mt-1 text-xs text-white/60">Chatbot: <a href={d.chat_url} target="_blank" rel="noreferrer" className="underline hover:text-white">{d.chat_url}</a></p>}
         <p className="mt-2 max-w-2xl text-sm text-white/80">
           {waitingTotal === 0 ? "Everything is decided, released and published. Nothing needs you right now."
             : `${waitingTotal.toLocaleString()} ${waitingTotal === 1 ? "thing needs" : "things need"} a person. The cards below take you straight to them.`}

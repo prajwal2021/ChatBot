@@ -168,6 +168,11 @@ def judge(rows: list[dict]) -> dict[int, tuple[bool | None, str]]:
 
 _running: set[int] = set()            # bots with a check in progress in this process
 _lock = threading.Lock()
+# "Run the check, then publish": {bot id: {"run": draft check id, "note", "who"}} while the check runs, and what
+# happened afterwards by check id. Kept in memory: a restart stops the check anyway (recover), and History keeps
+# every publish.
+_publish_after: dict[int, dict] = {}
+_publish_outcome: dict[int, dict] = {}
 
 
 def unclear(x: dict) -> bool:
@@ -186,7 +191,7 @@ def run_dict(r: GateRun, full: bool = False) -> dict:
          "total": r.total, "done": r.done, "passed": r.passed, "regressions": r.regressions, "fixed": r.fixed,
          "failed": sum(1 for x in r.results or [] if x.get("pass") is False), "unjudged": sum(1 for x in r.results or [] if x.get("pass") is None),
          "unclear": sum(1 for x in r.results or [] if unclear(x)),
-         "error": r.error}
+         "error": r.error, "publish": _publish_outcome.get(r.id)}
     if full:
         d["results"] = r.results or []
     return d
@@ -303,6 +308,41 @@ def second_look(results: list[dict], base: GateRun | None, ask_again, ask_live=N
     return out
 
 
+def publish_if_passed(bot_id: int) -> dict | None:
+    """After a check started with "publish when it passes": publish the draft if this very draft passed. Nothing is
+    published when it didn't pass, or when the draft changed while it was being checked (that draft wasn't checked)."""
+    p = _publish_after.pop(bot_id, None)
+    if not p:
+        return None
+    with SessionLocal() as db:
+        bot = db.get(Chatbot, bot_id)
+        run = db.get(GateRun, p["run"])
+        st = state(db, bot)
+        last = st["last"] or {}
+        if not run or run.status != "done":
+            out = {"published": None, "message": "Not published: the check didn't finish."}
+        elif not st["changed"]:
+            out = {"published": None, "message": "Nothing left to publish: this draft was already published."}
+        elif last.get("id") != run.id:
+            out = {"published": None, "message": "Not published: the chatbot KB changed while it was being checked. Check it again."}
+        elif not st["ok"]:
+            out = {"published": None, "message": f"Not published: {st['message']}"}
+        else:
+            try:
+                v = cb.publish_version(db, bot, p["note"], p["who"])
+                out = {"published": v.number, "message": f"Version {v.number} was published after the check passed."}
+            except Exception as e:  # noqa: BLE001 - told on the screen, not lost in a log
+                db.rollback()
+                log.exception("publish after release check %s failed", p["run"])
+                out = {"published": None, "message": f"Not published: {e}"[:300]}
+        if out["published"] is None:
+            db.add(Activity(chatbot_id=bot_id, area="chatbot", action="release_check_publish_skipped", actor=p["who"],
+                            summary=f"Release check {p['run']}: {out['message']}", detail={"run": p["run"]}))
+            db.commit()
+        _publish_outcome[p["run"]] = out
+        return out
+
+
 def _work(bot_id: int, jobs: list[tuple[int, bytes]]) -> None:
     try:
         for i, (run_id, doc) in enumerate(jobs):
@@ -319,6 +359,10 @@ def _work(bot_id: int, jobs: list[tuple[int, bytes]]) -> None:
                     nxt.baseline_id = run_id
                     db.commit()
     finally:
+        try:
+            publish_if_passed(bot_id)
+        except Exception:  # noqa: BLE001
+            log.exception("publish after the release check failed")
         with _lock:
             _running.discard(bot_id)
 
@@ -330,8 +374,9 @@ def baseline_for(db: Session, bot: Chatbot, live_fp: str | None) -> GateRun | No
                      .order_by(GateRun.id.desc()).limit(1))
 
 
-def start(db: Session, bot: Chatbot, who: str, background: bool = True) -> list[GateRun]:
-    """Check the draft against the live version (checking the live version first if it never was)."""
+def start(db: Session, bot: Chatbot, who: str, background: bool = True, publish: bool = False, note: str = "") -> list[GateRun]:
+    """Check the draft against the live version (checking the live version first if it never was). With publish, the
+    draft is published as soon as it passes (see publish_if_passed)."""
     if not configured():
         raise GateError("The release check isn't set up on this server (the chatbot's address or feed token is missing).")
     if bot.direct_feed:
@@ -357,6 +402,8 @@ def start(db: Session, bot: Chatbot, who: str, background: bool = True) -> list[
         for r, _ in jobs:
             db.add(r)
         db.commit()
+        if publish and jobs and jobs[-1][0].target == "draft":
+            _publish_after[bot.id] = {"run": jobs[-1][0].id, "note": note.strip()[:2000], "who": who}
     except Exception:
         with _lock:
             _running.discard(bot.id)
@@ -424,7 +471,8 @@ def state(db: Session, bot: Chatbot) -> dict:
         ok, msg = True, "This draft passed the release check."
     return {"configured": configured(), "required": req, "questions": len(questions(db, bot)), "live_version": d["version"],
             "changed": changed, "ok": ok, "message": msg, "running": run_dict(running) if running else None,
-            "last": run_dict(last) if last else None}
+            "last": run_dict(last) if last else None,
+            "publish_after": {"run": p["run"], "note": p["note"]} if (p := _publish_after.get(bot.id)) else None}
 
 
 def accept(db: Session, run: GateRun, qid: int, who: str) -> GateRun:
@@ -472,9 +520,15 @@ def overview(bot: Chatbot = Depends(get_bot), db: Session = Depends(get_db)):
     return {**state(db, bot), "runs": [run_dict(r) for r in runs]}
 
 
+class StartIn(BaseModel):
+    publish: bool = False            # publish the draft as soon as it passes
+    note: str = Field(default="", max_length=2000)
+
+
 @router.post("/api/chatbots/{key}/release-check/runs")
-def start_run(bot: Chatbot = Depends(admin_bot), who: str = Depends(actor), db: Session = Depends(get_db)):
-    return [run_dict(r) for r in guard(start, db, bot, who)]
+def start_run(b: StartIn | None = None, bot: Chatbot = Depends(admin_bot), who: str = Depends(actor), db: Session = Depends(get_db)):
+    b = b or StartIn()
+    return [run_dict(r) for r in guard(start, db, bot, who, publish=b.publish, note=b.note)]
 
 
 def _run(db: Session, bot: Chatbot, rid: int) -> GateRun:
@@ -538,6 +592,45 @@ def add_question(b: QuestionIn, bot: Chatbot = Depends(get_bot), who: str = Depe
     db.add(q)
     db.commit()
     return q_dict(q)
+
+
+class QuestionsIn(BaseModel):
+    questions: list[QuestionIn] = Field(min_length=1, max_length=50)
+
+
+@router.post("/api/chatbots/{key}/release-check/questions/bulk")
+def add_questions(b: QuestionsIn, bot: Chatbot = Depends(get_bot), who: str = Depends(actor), db: Session = Depends(get_db)):
+    """Several questions in one go: all are checked first, so a mistake in one adds none."""
+    have = {q.question.strip().lower() for q in questions(db, bot, active_only=False)}
+    new: list[GateQuestion] = []
+    for i, x in enumerate(b.questions, 1):
+        q = GateQuestion(chatbot_id=bot.id, question="", expect=x.expect or "answer", created_by=who, source="added by hand")
+        try:
+            _apply(q, x)
+        except HTTPException as e:
+            raise HTTPException(400, f"Question {i}: {e.detail}")
+        if q.question.lower() in have:
+            raise HTTPException(400, f"Question {i} is already in the test set: {q.question[:120]}")
+        have.add(q.question.lower())
+        new.append(q)
+    db.add_all(new)
+    db.add(Activity(chatbot_id=bot.id, area="chatbot", action="release_check_questions", actor=who,
+                    summary=f"Added {len(new)} release check question{'s' if len(new) != 1 else ''}", detail={"added": len(new)}))
+    db.commit()
+    return [q_dict(q) for q in new]
+
+
+@router.delete("/api/chatbots/{key}/release-check/questions/{qid}")
+def delete_question(qid: int, bot: Chatbot = Depends(get_bot), who: str = Depends(actor), db: Session = Depends(get_db)):
+    """Gone from the test set. Past checks keep their record of it."""
+    q = db.get(GateQuestion, qid)
+    if not q or q.chatbot_id != bot.id:
+        raise HTTPException(404, "Question not found")
+    db.add(Activity(chatbot_id=bot.id, area="chatbot", action="release_check_question_deleted", actor=who,
+                    summary=f"Deleted the release check question: {q.question[:150]}", detail={"question": q.question, "reference": q.reference[:2000]}))
+    db.delete(q)
+    db.commit()
+    return {"ok": True}
 
 
 @router.patch("/api/chatbots/{key}/release-check/questions/{qid}")

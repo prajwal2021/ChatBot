@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 from . import chatbot_kb, insights, servicenow as sn
 from .models import Activity, CbEntry, Chatbot, SnArticle, SnCategory, User, now
 from .users import allowed_cats, article_in
+from .web_agent import chat_link
 
 
 def home(db: Session, bot: Chatbot, cats: set[int] | None, user: User, weeks: int = 8) -> dict:
@@ -54,7 +55,7 @@ def home(db: Session, bot: Chatbot, cats: set[int] | None, user: User, weeks: in
         "coverage": {"live": d["coverage"]["live"], "covered": d["coverage"]["covered"]},
         "releases": d["releases"] and {"latest": d["releases"]["latest"], "unreleased": d["releases"]["unreleased"]},
         "categories": [{"name": n, "articles": c} for n, c in tops.most_common(8)],
-        "last_import": last_import, "chatbot": chatbot, "recent": recent,
+        "last_import": last_import, "chatbot": chatbot, "recent": recent, "chat_url": chat_link(db, bot),
     }
 
 
@@ -75,7 +76,7 @@ def overview(db: Session, user: User) -> dict:
             "decisions": h["decisions"]["total"], "weeks": h["weeks"],
             "chatbot": cb and {"direct": cb["direct"], "entries": cb["entries"], "waiting": cb["waiting"], "unpublished": cb["unpublished"],
                                "version": cb["version"], "feed_on": bool(cb["source"].get("feed_on"))},
-            "recent": h["recent"][:1],
+            "recent": h["recent"][:1], "chat_url": h["chat_url"],
         })
     return {
         "generated_at": now(), "user": user.name, "is_admin": bool(user.is_admin), "kbs": kbs,
