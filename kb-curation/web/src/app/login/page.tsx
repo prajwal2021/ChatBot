@@ -2,7 +2,7 @@
 import { AlertCircle, ArrowRight, BookOpenCheck, Eye, EyeOff, GitCompareArrows, Link2, ShieldCheck } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useEffect, useState, type FormEvent, type KeyboardEvent } from "react";
-import { API } from "@/lib/api";
+import { API, isNetworkError } from "@/lib/api";
 import { Button, inputCls, Label } from "@/components/ui";
 import { cn } from "@/lib/utils";
 
@@ -67,7 +67,7 @@ export default function LoginPage() {
       go(router);
     } catch (e) {
       const m = (e as Error).message;
-      setErr(m === "Failed to fetch" ? "Can't reach the KB Curation server. Check that you are on the TTU network or VPN." : m);
+      setErr(isNetworkError(e) ? "Can't reach the KB Curation server. Check that you are on the TTU network or VPN." : m);
       setBusy(false);
     }
   };

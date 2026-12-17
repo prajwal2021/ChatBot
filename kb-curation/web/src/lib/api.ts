@@ -28,28 +28,67 @@ export async function api<T = unknown>(path: string, opts: { method?: string; bo
   return r.json();
 }
 
-/** Fetch `path` (skipped when null). `refresh` re-fetches every N ms without flashing the loading state. */
+/** A request that never got an answer (offline, VPN dropped, laptop asleep, connection reset), as each browser says it. */
+export function isNetworkError(e: unknown): boolean {
+  return e instanceof TypeError && /failed to fetch|load failed|networkerror|network error/i.test(e.message);
+}
+
+export const OFFLINE_MESSAGE = API.includes("localhost")
+  ? "Cannot reach the KB Curation server. Is the backend running on port 8010?"
+  : "Can't reach the KB Curation server right now. Check that you're on the TTU network or VPN; this page keeps trying.";
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const RETRIES = [1000, 3000];        // a dropped request is asked again after 1 s, then 3 s, before it counts as failed
+const SHOW_AFTER = 2;                // with something already on screen, a connection problem shows after this many failed loads
+
+/** Fetch `path` (skipped when null). `refresh` re-fetches every N ms without flashing the loading state.
+ *  A refresh is skipped while the last one is still running or the tab is hidden, and runs at once when the tab comes
+ *  back or the connection returns. A brief network drop is retried and, while there is data on screen, not shown. */
 export function useApi<T>(path: string | null, refresh?: number) {
   const [data, setData] = useState<T | undefined>();
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(!!path);
   const current = useRef(path);
+  const busy = useRef(false);
+  const hasData = useRef(false);
+  const dropped = useRef(0);
   const load = useCallback(async () => {
     if (!path) return;
+    busy.current = true;
     try {
-      const d = await api<T>(path);
+      let d: T | undefined;
+      for (let attempt = 0; ; attempt++) {
+        try {
+          d = await api<T>(path);
+          break;
+        } catch (e) {
+          if (!isNetworkError(e) || attempt >= RETRIES.length || current.current !== path) throw e;
+          await sleep(RETRIES[attempt]);
+        }
+      }
       if (current.current === path) {
         setData(d);
         setError(null);
+        hasData.current = true;
+        dropped.current = 0;
       }
     } catch (e) {
-      if (current.current === path) setError(e instanceof Error && e.message !== "Failed to fetch" ? e.message : "Cannot reach the KB Curation server. Is the backend running on port 8010?");
+      if (current.current !== path) return;
+      if (isNetworkError(e)) {
+        dropped.current += 1;
+        if (!hasData.current || dropped.current >= SHOW_AFTER) setError(OFFLINE_MESSAGE);
+      } else {
+        setError(e instanceof Error ? e.message : String(e));
+      }
     } finally {
+      busy.current = false;
       if (current.current === path) setLoading(false);
     }
   }, [path]);
   useEffect(() => {
     current.current = path;
+    hasData.current = false;
+    dropped.current = 0;
     if (!path) {
       // eslint-disable-next-line react-hooks/set-state-in-effect -- reset when the request is switched off
       setData(undefined);
@@ -59,8 +98,20 @@ export function useApi<T>(path: string | null, refresh?: number) {
     setLoading(true);
     load();
     if (!refresh) return;
-    const t = setInterval(load, refresh);
-    return () => clearInterval(t);
+    const tick = () => {
+      if (!busy.current && !document.hidden) load();
+    };
+    const t = setInterval(tick, refresh);
+    const back = () => {
+      if (!document.hidden) tick();
+    };
+    document.addEventListener("visibilitychange", back);
+    window.addEventListener("online", tick);
+    return () => {
+      clearInterval(t);
+      document.removeEventListener("visibilitychange", back);
+      window.removeEventListener("online", tick);
+    };
   }, [path, refresh, load]);
   return { data, error, loading, reload: load, setData };
 }

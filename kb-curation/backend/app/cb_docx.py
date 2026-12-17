@@ -6,8 +6,12 @@ Everything up to the next such line is that entry's text, kept in the app's line
 paragraphs), '- ' bullets, '1. ' steps, 'a | b' table rows and [text](url) links."""
 from __future__ import annotations
 
+import hashlib
+import json
 import re
+import threading
 import zipfile
+from collections import OrderedDict
 from io import BytesIO
 
 from docx import Document
@@ -220,7 +224,45 @@ def opener_of(it: dict) -> str:
     return (it.get("opener") or f"If asked questions about {it['title']}, answer with").strip()
 
 
+# Building a whole KB as Word takes 7-17 s of CPU (TTU Online, Dec 2026), and the release-check status, the publish page
+# and the chatbot feeds all ask for the same few documents every few seconds. Each document is built once per distinct
+# content and shared; callers asking for one that is being built wait for it instead of building it again.
+_BUILT: OrderedDict[str, bytes] = OrderedDict()
+_BUILT_MAX = 8
+_BUILDING: dict[str, threading.Lock] = {}
+_BUILT_LOCK = threading.Lock()
+
+
+def _build_key(items: list[dict], bullets_as_steps: bool) -> str:
+    raw = json.dumps([items, bullets_as_steps], sort_keys=True, default=str, ensure_ascii=False)
+    return hashlib.sha256(raw.encode()).hexdigest()
+
+
 def build(items: list[dict], bullets_as_steps: bool = False) -> bytes:
+    """The Word document for these items (see _build), reused while the items are unchanged."""
+    key = _build_key(items, bullets_as_steps)
+    with _BUILT_LOCK:
+        if key in _BUILT:
+            _BUILT.move_to_end(key)
+            return _BUILT[key]
+        lock = _BUILDING.setdefault(key, threading.Lock())
+    with lock:
+        with _BUILT_LOCK:
+            if key in _BUILT:                                 # another caller built it while this one waited
+                return _BUILT[key]
+        try:
+            data = _build(items, bullets_as_steps)
+            with _BUILT_LOCK:
+                _BUILT[key] = data
+                while len(_BUILT) > _BUILT_MAX:
+                    _BUILT.popitem(last=False)
+        finally:
+            with _BUILT_LOCK:
+                _BUILDING.pop(key, None)
+    return data
+
+
+def _build(items: list[dict], bullets_as_steps: bool = False) -> bytes:
     """A Word document shaped like the chatbot's own: each entry opens with its "If asked questions about …" line, then
     its text as bold headings, list paragraphs, tables and hyperlinks. items: [{title, content, opener?}].
     bullets_as_steps reproduces how the chatbot has read the original document (its bullets carry Word numbering, which
