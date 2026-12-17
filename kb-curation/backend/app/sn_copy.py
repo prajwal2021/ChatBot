@@ -24,7 +24,10 @@ ARTICLE = ("sys_id", "number", "sn_state", "sn_template", "valid_to", "sn_update
 LINK = ("url", "label", "schedule_hours", "last_checked_at", "last_changed_at", "status", "error", "title", "content_hash", "text")
 
 
-def copy_subtree(db: Session, src: Chatbot, root_sys_id: str, dst: Chatbot, actor: str) -> dict:
+def copy_subtree(db: Session, src: Chatbot, root_sys_id: str, dst: Chatbot, actor: str, include_root: bool = False) -> dict:
+    """include_root: the category itself becomes a top-level category of the copy, with its own articles (a category
+    made in KB Curation, like Career Learning Academy, often holds its articles directly). Without it, as for LMS, its
+    sub-categories become the top level."""
     root = db.scalar(select(SnCategory).where(SnCategory.chatbot_id == src.id, SnCategory.sys_id == root_sys_id))
     if root is None:
         raise ValueError("That category is not in the chatbot to copy from.")
@@ -36,21 +39,24 @@ def copy_subtree(db: Session, src: Chatbot, root_sys_id: str, dst: Chatbot, acto
     have = {c.sys_id: c for c in db.scalars(select(SnCategory).where(SnCategory.chatbot_id == dst.id))}
     cat_map: dict[int, SnCategory] = {}                      # source category id -> its copy
 
-    def walk(parent: SnCategory, new_parent: SnCategory | None) -> None:   # the root itself is not copied: its children become the top level
-        for c in sorted(kids.get(parent.id, []), key=lambda x: (x.position, x.name)):
-            row = have.get(c.sys_id)
-            if row is None:
-                row = SnCategory(chatbot_id=dst.id, sys_id=c.sys_id, name=c.name, path="", active=c.active)
-                db.add(row)
-                stats["categories"] += 1
-            row.parent_id = new_parent.id if new_parent else None
-            row.path = f"{new_parent.path} > {c.name}" if new_parent else c.name
-            db.flush()
-            row.position = len(cat_map)
-            cat_map[c.id] = row
-            walk(c, row)
+    def place(c: SnCategory, new_parent: SnCategory | None) -> SnCategory:
+        row = have.get(c.sys_id)
+        if row is None:
+            row = SnCategory(chatbot_id=dst.id, sys_id=c.sys_id, name=c.name, path="", active=c.active)
+            db.add(row)
+            stats["categories"] += 1
+        row.parent_id = new_parent.id if new_parent else None
+        row.path = f"{new_parent.path} > {c.name}" if new_parent else c.name
+        db.flush()
+        row.position = len(cat_map)
+        cat_map[c.id] = row
+        return row
 
-    walk(root, None)
+    def walk(parent: SnCategory, new_parent: SnCategory | None) -> None:
+        for c in sorted(kids.get(parent.id, []), key=lambda x: (x.position, x.name)):
+            walk(c, place(c, new_parent))
+
+    walk(root, place(root, None) if include_root else None)
     done = {a.sys_id or f"#{a.number}" for a in db.scalars(select(SnArticle).where(SnArticle.chatbot_id == dst.id))}
     art_map: dict[int, SnArticle] = {}
     for a in db.scalars(select(SnArticle).where(SnArticle.chatbot_id == src.id, SnArticle.category_id.in_(cat_map)).order_by(SnArticle.id)):

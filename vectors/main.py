@@ -27,6 +27,7 @@ from pydantic import BaseModel, Field
 from qdrant_client.models import FusionQuery, Fusion, Prefetch, SparseVector
 
 from agents_config import AGENTS
+import dynamic_agents
 from agent_ids import canonical_agent_id
 from embeddings import embed, embed_batch, sparse_embed, sparse_embed_batch
 from qdrant_store import get_client
@@ -755,6 +756,42 @@ KB_CURATION_VERIFY_TLS = os.getenv("KB_CURATION_VERIFY_TLS", "true").strip().low
 _KBC = "kbc:"   # prefix of a stored hash that came from KB Curation, so changing source always re-ingests
 
 
+# Chatbots spun up in KB Curation ("Web chatbot"): listed there, added to AGENTS here (see dynamic_agents.py). The
+# last list is kept on disk so they answer again right after a restart.
+_dynamic_agents_path = _Path(__file__).parent / "logs" / "kb_curation_agents.json"
+if KB_CURATION_URL and KB_CURATION_FEED_TOKEN:
+    _restored = dynamic_agents.load(_dynamic_agents_path)
+    if _restored:
+        logger.info(f"Chatbots from KB Curation, as last listed: {_restored}")
+
+
+def _refresh_dynamic_agents() -> None:
+    """Ask KB Curation which chatbots it has spun up, and serve exactly those. Never raises: when KB Curation can't be
+    reached, the chatbots already loaded keep answering."""
+    if not (KB_CURATION_URL and KB_CURATION_FEED_TOKEN):
+        return
+    try:
+        import requests
+        r = requests.get(f"{KB_CURATION_URL}/api/chatbot-feed", headers={"X-Feed-Token": KB_CURATION_FEED_TOKEN}, timeout=30,
+                         verify=KB_CURATION_VERIFY_TLS)
+        if r.status_code == 404:                             # a KB Curation from before web chatbots: nothing to add
+            return
+        r.raise_for_status()
+        listed = r.json().get("agents") or []
+    except Exception as e:
+        logger.warning(f"Chatbots from KB Curation: list not read ({e})")
+        return
+    added, changed, removed = dynamic_agents.apply(listed)
+    for key in changed + removed:                            # new rules or greeting: answers kept under the old ones go
+        _topic_menu_cache.pop(key, None)
+        _topic_detail_cache.pop(key, None)
+        _full_kb_cache.pop(key, None)
+        _clear_answer_cache(key)
+    if added or changed or removed:
+        dynamic_agents.save(_dynamic_agents_path, listed)
+        logger.info(f"Chatbots from KB Curation: added {added}, changed {changed}, removed {removed}")
+
+
 # What each agent's watcher last saw, for KB Curation's "when will the chatbot have it" line (GET /agents):
 # the KB Curation version it has loaded, when it last checked, and whether it is loading one now.
 _kb_feed_version: dict[str, int | None] = {}
@@ -888,7 +925,8 @@ async def _check_agent(agent_id: str, cfg: dict) -> None:
 
 
 async def _check_all_agents() -> None:
-    for agent_id, cfg in AGENTS.items():
+    await asyncio.to_thread(_refresh_dynamic_agents)
+    for agent_id, cfg in list(AGENTS.items()):              # a copy: the list above may change while a KB loads
         await _check_agent(agent_id, cfg)
 
 
@@ -1720,8 +1758,13 @@ def list_agents():
             "kb_loading": k in _kb_loading,
             # the chat page offers "Send this to the team" when a question can be passed to KB Curation's SME inbox
             "handoff": bool(KB_CURATION_URL and KB_CURATION_FEED_TOKEN),
+            # a chatbot spun up in KB Curation brings its own welcome text and starter questions
+            "dynamic": bool(v.get("dynamic")),
+            "tagline": v.get("tagline", ""),
+            "suggestions": v.get("suggestions", []),
+            "ready": not v.get("dynamic") or bool(_kb_hashes.get(k)),
         }
-        for k, v in AGENTS.items()
+        for k, v in list(AGENTS.items())
     ]
 
 
@@ -2110,6 +2153,12 @@ async def _chat_impl(agent_name: str, req: ChatRequest, request: Request, log_id
         crisis_response.handled_crisis = True
         return crisis_response
 
+    # A chatbot spun up in KB Curation has nothing to answer from until its first version is loaded
+    if dynamic_agents.is_dynamic(agent_name) and not _kb_hashes.get(agent_name):
+        return completed_text_response(
+            "I'm still being set up: my knowledge base hasn't been loaded yet. Please try again in a few minutes.",
+            source="not_ready", add_to_session=False)
+
     # Use the conversation history supplied by the frontend. Keep Redis as a
     # fallback for existing API clients that use a stable session_id.
     history_dicts = [turn.model_dump() for turn in req.history]
@@ -2127,6 +2176,10 @@ async def _chat_impl(agent_name: str, req: ChatRequest, request: Request, log_id
     # a stale RAG-era (or full-context-era) cache hit shouldn't leak in when
     # the flag is flipped.
     # An agent can opt out ("full_kb_context": False) when its KB is too large to send whole.
+    # A chatbot spun up in KB Curation answers "hi" with the greeting set there, whichever way it answers questions
+    if dynamic_agents.is_dynamic(agent_name) and AGENTS[agent_name].get("greeting") and _is_greeting_query(req.message):
+        return completed_text_response(AGENTS[agent_name]["greeting"], source="greeting")
+
     if FULL_KB_CONTEXT_MODE and AGENTS[agent_name].get("full_kb_context", True):
         guardrails = AGENTS[agent_name].get("guardrails", "")
         full_chunks = _full_kb_chunks(agent_name)
