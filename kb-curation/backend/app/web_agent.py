@@ -47,6 +47,14 @@ def public_url(key: str) -> str | None:
     return f"{base}/chat/{key}" if base else None
 
 
+def chat_link(db: Session, bot: Chatbot) -> str | None:
+    """The address people chat at, when this knowledge base has a chatbot: one built into the chatbot server, or a
+    web chatbot set up here and turned on."""
+    if bot.key not in BUILTIN and not db.scalar(select(WebAgent.enabled).where(WebAgent.chatbot_id == bot.id)):
+        return None
+    return public_url(bot.key)
+
+
 # ── what the chatbot is told ──────────────────────────────────────────────────
 
 def guardrails(bot: Chatbot, a: WebAgent) -> str:

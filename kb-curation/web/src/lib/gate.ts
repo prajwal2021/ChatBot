@@ -13,10 +13,12 @@ export type GateRun = {
   started_by: string; started_at: string; finished_at: string | null; baseline_id: number | null;
   total: number; done: number; passed: number; regressions: number; fixed: number; failed: number; unjudged: number; unclear: number;
   error: string | null; results?: GateResult[];
+  publish?: { published: number | null; message: string } | null;   // "publish when it passes": what happened
 };
 export type GateState = {
   configured: boolean; required: boolean; questions: number; live_version: number | null; changed: boolean;
   ok: boolean; message: string; running: GateRun | null; last: GateRun | null; runs?: GateRun[];
+  publish_after: { run: number; note: string } | null;   // a check is running and publishes the draft if it passes
 };
 export type GateQuestion = {
   id: number; question: string; expect: "answer" | "decline"; reference: string; note: string; active: boolean;

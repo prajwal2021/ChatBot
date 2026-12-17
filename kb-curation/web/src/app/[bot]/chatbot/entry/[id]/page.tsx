@@ -65,7 +65,7 @@ function Entry({ id }: { id: string }) {
     setBusy("save");
     try {
       await api(`/api/chatbots/${bot}/chatbot/entries/${id}/text`, { method: "PUT", body: { title, content: text } });
-      toast("Saved. It goes out with the next published version.");
+      toast("Saved. Next: the release check, then publish.");
       setEditing(false);
       q.reload();
     } catch (err) { toast((err as Error).message, true); } finally { setBusy(""); }

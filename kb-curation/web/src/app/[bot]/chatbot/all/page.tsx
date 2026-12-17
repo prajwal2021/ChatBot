@@ -88,7 +88,7 @@ function Entry({ bot, e, hue, onSaved }: { bot: string; e: CbDocEntry; hue: stri
     setBusy(true);
     try {
       await api(`/api/chatbots/${bot}/chatbot/entries/${e.id}/text`, { method: "PUT", body: { title, content: text } });
-      toast("Saved. It goes out with the next published version.");
+      toast("Saved. Next: the release check, then publish.");
       setEditing(false);
       onSaved();
       setTimeout(onSaved, 8000);              // pick up the headings and lists KB Curation adds in the background

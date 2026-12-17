@@ -49,8 +49,8 @@ const NAV: { group?: string; items: { href: string; label: string; icon: typeof 
     { href: "/chatbot", label: "Chatbot KB", icon: BotIcon, exact: true },
     { href: "/chatbot/review", label: "Review", icon: ListChecks, badge: "cb" },
     { href: "/chatbot/links", label: "Categories and links", icon: Link2 },
-    { href: "/chatbot/checks", label: "Release check", icon: ShieldCheck },
-    { href: "/chatbot/publish", label: "Publish", icon: Rocket, badge: "pub" },
+    { href: "/chatbot/checks", label: "Release check", icon: ShieldCheck, badge: "pub" },   // first step of publishing
+    { href: "/chatbot/publish", label: "Publish", icon: Rocket },
     { href: "/chatbot/web", label: "Web chatbot", icon: MessageSquareText },
     { href: "/chatbot/voice", label: "Voice agent", icon: Phone, admin: true },
   ] },

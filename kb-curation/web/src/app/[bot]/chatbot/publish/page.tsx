@@ -143,13 +143,28 @@ export default function ChatbotPublishPage() {
               </Link>
             )}
             <textarea className="mt-4 h-20 w-full resize-none rounded-[10px] border border-line px-3 py-2 text-[13px] outline-none placeholder:text-neutral-400 focus:border-neutral-400" placeholder="What is in this version? (optional)" value={note} onChange={(e) => setNote(e.target.value)} />
-            {blocked && admin && d.changes.length > 0 && (
-              <textarea className="mt-2 h-16 w-full resize-none rounded-[10px] border border-amber-300 px-3 py-2 text-[13px] outline-none placeholder:text-neutral-400 focus:border-amber-500"
-                placeholder="To publish anyway: why? (at least 10 characters, kept in History)" value={override} onChange={(e) => setOverride(e.target.value)} />
+            {blocked && d.changes.length > 0 ? (
+              <>
+                {/* the release check comes first: it publishes the version itself once it passes */}
+                <Link href={`/${bot}/chatbot/checks`} className="mt-3 flex h-9 w-full items-center justify-center gap-2 rounded-[10px] bg-brand text-sm font-medium text-white hover:bg-brand-dark">
+                  <ShieldCheck className="size-4" /> Go to the release check
+                </Link>
+                {admin && (
+                  <details className="mt-3 text-xs">
+                    <summary className="cursor-pointer text-muted">Publish without passing the check</summary>
+                    <textarea className="mt-2 h-16 w-full resize-none rounded-[10px] border border-amber-300 px-3 py-2 text-[13px] outline-none placeholder:text-neutral-400 focus:border-amber-500"
+                      placeholder="Why? (at least 10 characters, kept in History)" value={override} onChange={(e) => setOverride(e.target.value)} />
+                    <Button className="mt-2 w-full" busy={busy} disabled={override.trim().length < 10} onClick={publish}>
+                      <Rocket className="size-4" /> Publish version {d.next_version} anyway
+                    </Button>
+                  </details>
+                )}
+              </>
+            ) : (
+              <Button variant="primary" className="mt-3 w-full" busy={busy} disabled={!admin || d.changes.length === 0} onClick={publish}>
+                <Rocket className="size-4" /> {d.changes.length === 0 ? "Nothing new to publish" : `Publish version ${d.next_version}`}
+              </Button>
             )}
-            <Button variant="primary" className="mt-3 w-full" busy={busy} disabled={!admin || d.changes.length === 0 || (blocked && override.trim().length < 10)} onClick={publish}>
-              <Rocket className="size-4" /> {d.changes.length === 0 ? "Nothing new to publish" : blocked ? `Publish version ${d.next_version} anyway` : `Publish version ${d.next_version}`}
-            </Button>
             <p className="mt-2 text-center text-xs text-muted">{admin ? "Creates a permanent, read-only version." : "Only admins can publish."}</p>
           </Card>
         </div>
