@@ -87,7 +87,7 @@ AGENTS: dict[str, dict] = {
     "lms": {
         "collection": "lms",
         "display_name": "Learning Management System",
-        "description": "Canvas and Blackboard help for Texas Tech students and instructors.",
+        "description": "Canvas help for Texas Tech students and instructors.",
         "kb_folder": os.path.join(BASE_DIR, "kb", "lms"),
         "kb_url": os.getenv("KB_URL_LMS", ""),
         # Several hundred long how-to articles: far too much to hand to the model whole on every question,
@@ -96,7 +96,7 @@ AGENTS: dict[str, dict] = {
         # Instead it gets the complete articles its retrieved passages come from (see main._expand_to_articles).
         "article_context": True,
         "greeting": (
-            "Hello! I can help you use Canvas and Blackboard: assignments, discussions, quizzes, grades, "
+            "Hello! I can help you use Canvas: assignments, discussions, quizzes, grades, "
             "SpeedGrader, rubrics, and course setup. What would you like to do?"
         ),
         # No routing terms on purpose: K-12 and TTU Online students also ask about Canvas, and those

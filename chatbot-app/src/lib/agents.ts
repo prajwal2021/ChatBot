@@ -36,9 +36,9 @@ const AGENT_META: Record<string, AgentMeta> = {
   },
   lms: {
     label: "TTU LMS Support",
-    assistantName: "Canvas & Blackboard Assistant",
+    assistantName: "Canvas Assistant",
     tagline:
-      "Ask how to do something in Canvas or Blackboard: assignments, discussions, quizzes, grades, rubrics, and course setup.",
+      "Ask how to do something in Canvas: assignments, discussions, quizzes, grades, rubrics, and course setup.",
     suggestions: [
       { title: "Assignments", prompt: "How do I submit an assignment in Canvas?" },
       { title: "Quizzes", prompt: "How do I create a quiz in New Quizzes?" },
