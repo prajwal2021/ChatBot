@@ -169,13 +169,16 @@ function KbCard({ k, admin }: { k: Kb; admin: boolean }) {
   const rel = k.releases;
   return (
     <section className="flex flex-col rounded-2xl border border-line bg-white p-4 shadow-sm transition-shadow hover:shadow-md">
-      <Link href={`${base}/home`} className="group flex items-center gap-3 rounded-xl p-1">
+      {/* Fixed height (two lines of name, then counts and status) so every card's rows start at the same place. */}
+      <Link href={`${base}/home`} className="group flex h-[80px] items-center gap-3 rounded-xl p-1" title={k.name}>
         <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-ink text-sm font-semibold text-white">{initials(k.name)}</span>
         <span className="min-w-0 flex-1">
-          <span className="block text-base font-semibold leading-tight group-hover:underline">{k.name}</span>
-          <span className="block text-xs text-muted">{k.live.toLocaleString()} published of {k.total.toLocaleString()} articles{!k.whole && " · your categories only"}</span>
+          <span className="line-clamp-2 text-base font-semibold leading-snug group-hover:underline">{k.name}</span>
+          <span className="mt-1 flex items-center gap-2">
+            <span className="min-w-0 flex-1 truncate text-xs text-muted">{k.live.toLocaleString()} of {k.total.toLocaleString()} published{!k.whole && " · your categories only"}</span>
+            {k.todo === 0 ? <Badge tone="green" className="shrink-0 whitespace-nowrap"><CheckCircle2 className="size-3" /> Up to date</Badge> : <Badge tone="orange" className="shrink-0 whitespace-nowrap">{k.todo} to review</Badge>}
+          </span>
         </span>
-        {k.todo === 0 ? <Badge tone="green" className="shrink-0"><CheckCircle2 className="size-3" /> Up to date</Badge> : <Badge tone="orange" className="shrink-0">{k.todo} to review</Badge>}
       </Link>
       <div className="mt-3 border-t border-line pt-2">
         <Row href={`${base}/servicenow`} icon={<ListChecks className="size-4" />} label="Waiting for review" value={k.todo.toLocaleString()} alert={k.todo > 0}
@@ -191,17 +194,22 @@ function KbCard({ k, admin }: { k: Kb; admin: boolean }) {
             {cb.direct ? " · reads the release" : cb.waiting ? ` · ${cb.waiting} to review` : cb.unpublished ? ` · ${cb.unpublished} not published` : cb.version ? ` · version ${cb.version.number}` : ""}
           </>} />}
       </div>
-      {k.recent[0] && <p className="mt-2 truncate border-t border-line px-2 pt-3 text-xs text-muted" title={k.recent[0].summary}>Latest: {k.recent[0].summary} · {ago(k.recent[0].at)}</p>}
-      <div className="mt-3 flex gap-2">
-        <Link href={`${base}/home`} className="flex flex-1 items-center justify-center gap-1.5 rounded-xl border border-line py-2 text-[13px] font-medium hover:bg-subtle">
-          Open {k.name} <ArrowRight className="size-3.5" />
-        </Link>
-        {k.chat_url && (
-          <a href={k.chat_url} target="_blank" rel="noreferrer" title={k.chat_url}
-            className="flex items-center justify-center gap-1.5 rounded-xl border border-line px-3 py-2 text-[13px] font-medium hover:bg-subtle">
-            <Bot className="size-3.5" /> Chatbot <ExternalLink className="size-3 text-neutral-500" />
-          </a>
-        )}
+      {/* Pinned to the bottom, so the buttons line up across a row of cards. */}
+      <div className="mt-auto pt-2">
+        <p className="truncate border-t border-line px-2 pt-3 text-xs text-muted" title={k.recent[0]?.summary}>
+          {k.recent[0] ? <>Latest: {k.recent[0].summary} · {ago(k.recent[0].at)}</> : "No activity yet"}
+        </p>
+        <div className="mt-3 flex gap-2">
+          <Link href={`${base}/home`} title={`Open ${k.name}`} className="flex h-9 min-w-0 flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-line px-3 text-[13px] font-medium hover:bg-subtle">
+            <span className="truncate">Open {k.name}</span> <ArrowRight className="size-3.5 shrink-0" />
+          </Link>
+          {k.chat_url && (
+            <a href={k.chat_url} target="_blank" rel="noreferrer" title={k.chat_url}
+              className="flex h-9 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-line px-3 text-[13px] font-medium hover:bg-subtle">
+              <Bot className="size-3.5" /> Chatbot <ExternalLink className="size-3 text-neutral-500" />
+            </a>
+          )}
+        </div>
       </div>
     </section>
   );
