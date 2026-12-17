@@ -413,6 +413,34 @@ def approve(db: Session, e: CbEntry, actor: str, note: str = "") -> None:
     db.commit()
 
 
+def propose_published(db: Session, bot: Chatbot, actor: str) -> int:
+    """Every published article that isn't in the chatbot KB yet goes to Chatbot review as a new entry: for a knowledge
+    base started from copied articles, which were published before it had a chatbot KB. Returns how many."""
+    n = 0
+    for a in db.scalars(select(SnArticle).where(SnArticle.chatbot_id == bot.id, SnArticle.status.in_(LIVE_ARTICLE)).order_by(SnArticle.id)):
+        n += len(article_changed(db, a, actor))
+    db.commit()
+    return n
+
+
+def own_chatbot_kb(db: Session, bot: Chatbot, actor: str) -> CbVersion | None:
+    """A knowledge base whose chatbot read each release gets its own chatbot KB, as TTU Online and K-12 have: its
+    published articles become the entries of chatbot KB version 1, published at once, so a live chatbot goes on
+    answering from the same articles without a gap. From then on a change goes through Chatbot review, the release
+    check and Publish. The chatbot's switch is left as it is."""
+    if not bot.direct_feed:
+        raise CbError(f"{bot.name} already has its own chatbot KB.")
+    bot.direct_feed = False
+    db.flush()
+    propose_published(db, bot, actor)
+    for e in list(db.scalars(select(CbEntry).where(CbEntry.chatbot_id == bot.id, CbEntry.status == "proposed").order_by(CbEntry.id))):
+        approve(db, e, actor, note="Started the chatbot KB from the published articles")
+    record(db, bot.id, "own_chatbot_kb", actor, f"{bot.name} now has its own chatbot KB: changes go through Chatbot review, "
+           "the release check and Publish, as for TTU Online and K-12")
+    db.commit()
+    return publish_version(db, bot, "Started from the published articles", actor) if draft(db, bot)["changes"] else None
+
+
 def reject(db: Session, e: CbEntry, actor: str, note: str = "") -> None:
     if not has_proposal(e):
         raise CbError("Nothing is waiting for review on this entry.")

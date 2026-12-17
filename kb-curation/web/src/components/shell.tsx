@@ -224,7 +224,6 @@ type CopyCat = { id: number; path: string; depth: number; total: number; publish
 export function NewBot({ onClose, onDone }: { onClose: () => void; onDone: (key: string, chatbot: boolean) => void }) {
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
-  const [direct, setDirect] = useState(true);
   const [from, setFrom] = useState("");
   const [cat, setCat] = useState("");
   const [chatbot, setChatbot] = useState(true);
@@ -237,7 +236,7 @@ export function NewBot({ onClose, onDone }: { onClose: () => void; onDone: (key:
     setErr("");
     try {
       const r = await api<{ key: string }>("/api/chatbots", {
-        body: { name, description, urls: [], direct_feed: direct, copy_from: from && cat ? from : "", copy_category_id: from && cat ? Number(cat) : null },
+        body: { name, description, urls: [], direct_feed: false, copy_from: from && cat ? from : "", copy_category_id: from && cat ? Number(cat) : null },
       });
       onDone(r.key, chatbot);
     } catch (e) {
@@ -268,13 +267,7 @@ export function NewBot({ onClose, onDone }: { onClose: () => void; onDone: (key:
         )}
       </div>
       {from && <p className="mt-1 text-xs text-muted">The category is copied with its articles, sub-categories and watched web pages, as they are now. The original stays as it is.</p>}
-      <div className="mt-3"><Label>Its chatbot answers from</Label></div>
-      <div className="space-y-1.5 text-[13px]">
-        <label className="flex cursor-pointer items-start gap-2"><input type="radio" className="mt-0.5" checked={direct} onChange={() => setDirect(true)} />
-          <span><b>Each release</b> <span className="text-muted">— every published article that isn&apos;t Internal only. Simplest.</span></span></label>
-        <label className="flex cursor-pointer items-start gap-2"><input type="radio" className="mt-0.5" checked={!direct} onChange={() => setDirect(false)} />
-          <span><b>Its own chatbot KB</b> <span className="text-muted">— a shorter copy reviewed in Chatbot review, as for TTU Online and K-12.</span></span></label>
-      </div>
+      <p className="mt-3 text-xs text-muted">It works like TTU Online and K-12: published articles go to Chatbot review, then the release check and Publish, and its chatbot answers from what is published.{from ? " The copied articles start in Chatbot review." : ""}</p>
       <label className="mt-4 flex cursor-pointer items-center gap-2 text-[13px]">
         <input type="checkbox" checked={chatbot} onChange={(e) => setChatbot(e.target.checked)} /> Set up its chatbot next
       </label>
