@@ -3,7 +3,7 @@ import { ArrowUp, Brain, Check, ChevronRight, Copy, FileText, List, Loader2, Not
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { API } from "@/lib/api";
+import { API, isNetworkError, OFFLINE_MESSAGE } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import type { Cite } from "./answer";
 
@@ -94,7 +94,7 @@ export function useAssistant<C>({ url, body, onChat, onNote, onError }: {
       if ((e as Error).name === "AbortError") {
         const stamp = -Date.now();                                    // not saved: give it ids of its own so the next send can't collide
         setMsgs((ms) => ms.map((m) => (m.id === TEMP_USER ? { ...m, id: stamp, stopped: true } : m.id === TEMP_REPLY ? { ...m, id: stamp - 1, pending: false, stopped: true } : m)));
-      } else failed = (e as Error).message === "Failed to fetch" ? "Cannot reach the server." : (e as Error).message;
+      } else failed = isNetworkError(e) ? OFFLINE_MESSAGE : (e as Error).message;
     } finally {
       abort.current = null;
       setBusy(false);
