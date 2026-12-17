@@ -1,10 +1,11 @@
 "use client";
-import { ArrowRight, BookOpenCheck, Bot, CheckCircle2, Globe, ListChecks, Lock, LogOut, Maximize2, Orbit, Rocket } from "lucide-react";
+import { ArrowRight, BookOpenCheck, Bot, CheckCircle2, Globe, ListChecks, Lock, LogOut, Maximize2, Orbit, Plus, Rocket } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { api, useApi } from "@/lib/api";
 import { KnowledgeMap, type MapData } from "@/components/knowledge-map";
+import { NewBot } from "@/components/shell";
 import { Badge, Empty, ErrorNote, Loading } from "@/components/ui";
 import { ago, cn } from "@/lib/utils";
 
@@ -31,6 +32,7 @@ export default function AllHome() {
   const q = useApi<Overview>("/api/home", 30000);
   const map = useApi<MapData>("/api/graph");
   const me = useApi<{ personal_kb: boolean; pk_only: boolean }>("/api/me");
+  const [adding, setAdding] = useState(false);
   const pk = !!me.data?.personal_kb;
   const pkOnly = !!me.data?.pk_only;
   useEffect(() => { if (pkOnly) router.replace("/personal"); }, [pkOnly, router]);   // Personal KB is all they can use
@@ -70,6 +72,7 @@ export default function AllHome() {
             </p>
               </div>
               <div className="flex gap-2">
+                {d.is_admin && <button onClick={() => setAdding(true)} className="flex items-center gap-1.5 rounded-[10px] border border-line bg-white px-3 py-2 text-[13px] font-medium shadow-sm hover:bg-subtle"><Plus className="size-3.5" /> New knowledge base</button>}
                 {pk && <Link href="/personal" className="flex items-center gap-1.5 rounded-[10px] border border-line bg-white px-3 py-2 text-[13px] font-medium shadow-sm hover:bg-subtle"><Lock className="size-3.5" /> Personal KB</Link>}
                 <Link href="/map" className="flex items-center gap-1.5 rounded-[10px] bg-ink px-3 py-2 text-[13px] font-medium text-white shadow-sm hover:bg-neutral-800"><Maximize2 className="size-3.5" /> Knowledge Map</Link>
               </div>
@@ -83,6 +86,14 @@ export default function AllHome() {
             <SectionTitle title="Knowledge bases" sub="Where each one stands, and what waits for a person." />
             <div className="grid gap-4 [grid-template-columns:repeat(auto-fit,minmax(320px,1fr))]">
               {d.kbs.map((k) => <KbCard key={k.key} k={k} admin={d.is_admin} />)}
+              {d.is_admin && (
+                <button onClick={() => setAdding(true)} className="group flex flex-col rounded-2xl border border-dashed border-neutral-300 bg-white/60 p-5 text-left transition-colors hover:border-neutral-400 hover:bg-white">
+                  <span className="flex size-10 items-center justify-center rounded-xl bg-neutral-100 text-neutral-700"><Plus className="size-4" /></span>
+                  <span className="mt-3 text-base font-semibold group-hover:underline">New knowledge base</span>
+                  <span className="mt-1 text-sm text-muted">Start an empty one or from a category of another knowledge base, and give it its own chatbot that answers from it.</span>
+                  <span className="mt-auto flex items-center gap-1.5 pt-4 text-[13px] font-medium">Create a knowledge base <ArrowRight className="size-3.5" /></span>
+                </button>
+              )}
               {pk && (
                 <Link href="/work" className="group flex flex-col rounded-2xl border border-line bg-white p-5 transition-colors hover:border-neutral-300">
                   <span className="flex size-10 items-center justify-center rounded-xl bg-brand text-white"><Orbit className="size-4" /></span>
@@ -106,6 +117,7 @@ export default function AllHome() {
           </>
         )}
       </main>
+      {adding && <NewBot onClose={() => setAdding(false)} onDone={(k, chatbot) => { setAdding(false); q.reload(); router.push(chatbot ? `/${k}/chatbot/web` : `/${k}/servicenow`); }} />}
     </div>
   );
 }
