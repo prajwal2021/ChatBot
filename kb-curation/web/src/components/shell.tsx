@@ -220,7 +220,8 @@ type CopyCat = { id: number; path: string; depth: number; total: number; publish
 
 /** A new knowledge base: empty, or started from a category of another one (its articles, sub-categories and web pages).
  *  Then, if asked, straight on to setting up the chatbot that answers from it. */
-function NewBot({ onClose, onDone }: { onClose: () => void; onDone: (key: string, chatbot: boolean) => void }) {
+/** The "New knowledge base" form: in the knowledge base switcher and on the all-knowledge-bases home, for admins. */
+export function NewBot({ onClose, onDone }: { onClose: () => void; onDone: (key: string, chatbot: boolean) => void }) {
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
   const [direct, setDirect] = useState(true);
