@@ -45,6 +45,10 @@ def kb_doc_url(bot_key: str) -> str:
 PERSONAL_MODEL = os.getenv("KB_PERSONAL_MODEL", "gpt-4.1")              # answers questions in a person's Personal KB
 # Personal KB and Team KB chats on Claude: Sonnet, a step above the Haiku the rest of KB Curation uses (chosen 2026-12-18)
 ANTHROPIC_PERSONAL_MODEL = os.getenv("KB_ANTHROPIC_PERSONAL_MODEL", "claude-sonnet-5-5").strip()
+# Activity logs (app/activity_log.py): the admin accounts that may read them, by name or email, comma separated; and how
+# many days they are kept
+LOGS_VIEWERS = os.getenv("KB_LOGS_VIEWERS", "")
+LOGS_DAYS = int(os.getenv("KB_LOGS_DAYS", "365"))
 PERSONAL_EMBED_MODEL = os.getenv("KB_PERSONAL_EMBED_MODEL", "text-embedding-3-small")
 PERSONAL_MAX_FILE_MB = int(os.getenv("KB_PERSONAL_MAX_FILE_MB", "25"))
 

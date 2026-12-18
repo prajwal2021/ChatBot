@@ -11,6 +11,7 @@ export type Me = {
   owns: string[];                                   // keys of the knowledge bases they run end to end (release, publish, settings)
   kbs: { key: string; name: string; whole: boolean }[];   // every knowledge base they can open
   must_change_password: boolean;
+  logs?: boolean;                                   // may open Logs (KB_LOGS_VIEWERS)
   created_at: string;
   kb_view_only: boolean;                            // sees their knowledge bases, changes nothing in them
   agentscope: boolean;                              // AgentScope is open to them

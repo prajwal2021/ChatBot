@@ -16,7 +16,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.orm import Session
 
-from . import ai, assistant, categorize, cb_api, chat_test, support, chatbot_kb, docgen, gdocs, pipeline, publish, review, scope, servicenow, sn_api, personal, team, orbit_api, orbit_connect, work_api, signal_api, gate, signal_loop, notices, everything, voice, web_agent
+from . import activity_log, ai, assistant, categorize, cb_api, chat_test, support, chatbot_kb, docgen, gdocs, pipeline, publish, review, scope, servicenow, sn_api, personal, team, orbit_api, orbit_connect, work_api, signal_api, gate, signal_loop, notices, everything, voice, web_agent
 from .config import DATA_DIR, EXTRA_ORIGINS, WEB_ORIGIN
 from .crawler import canon
 from .db import Base, SessionLocal, engine, get_db
@@ -131,10 +131,12 @@ async def lifespan(_: FastAPI):
     voice.start_background()        # sends new versions to ElevenLabs agents that asked for each one, when a key is set
     signal_api.start_background()   # pulls AgentScope's gaps every hour, when it is set up
     gate.recover()                  # release checks cut off by a restart are marked failed
+    activity_log.start_background() # deletes activity logs older than KB_LOGS_DAYS, once a day
     yield
 
 
 app = FastAPI(title="KB Curation", lifespan=lifespan)
+app.add_middleware(activity_log.LogRequests)   # every API call by a signed-in person, for Logs (inside CORS, so it sees real calls)
 app.add_middleware(CORSMiddleware, allow_origins=[WEB_ORIGIN, "http://localhost:3010", "http://127.0.0.1:3010", *EXTRA_ORIGINS],
                    allow_methods=["*"], allow_headers=["*"], expose_headers=["Content-Disposition"], allow_credentials=True)
 
@@ -170,6 +172,7 @@ app.include_router(everything.router)    # one search over articles, Signal, vis
 app.include_router(notices.router)       # the bell: notices for the signed-in person
 app.include_router(signal_loop.router)   # Signal's loop: topic → article draft → asked again after publish
 app.include_router(signal_api.router)  # Signal: what the assistants couldn't answer, by topic, from AgentScope
+app.include_router(activity_log.router)  # Logs: everything people do, for the accounts in KB_LOGS_VIEWERS
 app.include_router(gate.router)         # release check: test questions run against a KB version before publishing
 app.include_router(web_agent.router)    # spin up a web chatbot for a knowledge base
 app.include_router(web_agent.feed)      # the chatbot server reads the list of those chatbots here, with the feed token
@@ -270,7 +273,7 @@ def me(user: User = Depends(current_user), db: Session = Depends(get_db)):
             "pk_only": pk and not user.is_admin and not user.kb_ids and not user.cat_ids, "orbit": can_work(user),
             "owns": [k for i, k, _ in bots if manages(user, i)],
             "kbs": [{"key": k, "name": n, "whole": allowed_cats(db, user, i) is None} for i, k, n in bots if allowed_cats(db, user, i) != set()],
-            "must_change_password": bool(user.must_change_password), "created_at": user.created_at,
+            "must_change_password": bool(user.must_change_password), "created_at": user.created_at, "logs": activity_log.can_view(user),
             "kb_view_only": view_only(user), "agentscope": can_agentscope(user)}
 
 
@@ -383,7 +386,7 @@ def chatbots(user: User = Depends(current_user), db: Session = Depends(get_db)):
     return out
 
 
-PAGE_NAMES = {"login", "map", "search", "personal", "work", "orbit", "settings", "support", "products"}
+PAGE_NAMES = {"login", "map", "search", "personal", "work", "orbit", "settings", "support", "products", "logs"}
 
 
 @api.post("/api/chatbots")
