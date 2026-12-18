@@ -1,5 +1,5 @@
 "use client";
-import { BookOpenCheck, ChevronDown, FlaskConical, KeyRound, Lock, LogOut, Orbit, Settings, ShieldCheck } from "lucide-react";
+import { Activity, BookOpenCheck, ChevronDown, FlaskConical, KeyRound, Lock, LogOut, Orbit, Settings, ShieldCheck } from "lucide-react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
@@ -61,6 +61,7 @@ export function ProfileMenu({ settings = "/settings", up = false, wide = false }
           <div className="my-1 border-t border-line" />
           <Link role="menuitem" href={settings} onClick={() => setOpen(false)} className={item}><Settings className="size-3.5" /> Settings</Link>
           <Link role="menuitem" href={`${settings}#password`} onClick={() => setOpen(false)} className={item}><KeyRound className="size-3.5" /> Change password</Link>
+          {me.logs && <Link role="menuitem" href="/logs" onClick={() => setOpen(false)} className={item}><Activity className="size-3.5" /> Logs</Link>}
           <div className="my-1 border-t border-line" />
           <button role="menuitem" onClick={() => signOut(router)} className={item}><LogOut className="size-3.5" /> Sign out</button>
         </div>

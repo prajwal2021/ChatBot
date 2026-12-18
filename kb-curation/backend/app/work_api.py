@@ -526,7 +526,8 @@ def reports(pid: int, user: User = Depends(work_user), db: Session = Depends(get
             if d > date.today():
                 burn.append({"day": d.isoformat(), "remaining": None})
                 continue
-            done = sum(weight(i) for i in items if i.done_at and i.done_at.date() <= d)
+            # done_at comes back in the database's time zone; the sprint's days are this server's local dates
+            done = sum(weight(i) for i in items if i.done_at and i.done_at.astimezone().date() <= d)
             burn.append({"day": d.isoformat(), "remaining": total - done})
         out["burndown"] = {"sprint": s.name, "unit": "points" if any(i.points for i in items) else "issues", "total": total, "days": burn}
     closed = db.scalars(select(WorkSprint).where(WorkSprint.project_id == p.id, WorkSprint.state == "closed").order_by(WorkSprint.completed_at.desc()).limit(8)).all()

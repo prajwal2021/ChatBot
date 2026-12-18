@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import json
 import re
+import logging
 import time
 from dataclasses import dataclass, field
 from datetime import date
@@ -37,13 +38,14 @@ from pydantic import BaseModel
 from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
-from . import ai, ai_routing, personal as pk, team as tk
+from . import activity_log, ai, ai_routing, personal as pk, team as tk
 from .config import ANTHROPIC_EFFORT, OPENAI_API_KEY
 from .db import SessionLocal, get_db
 from .models import PkChat, PkChunk, PkMessage, PkProject, PkSource, User, now
 
 router = APIRouter()
 
+log = logging.getLogger(__name__)
 AREA = "personal"            # usage records and the Operations Console's model choice: the Personal KB entry
 MAX_STEPS = 10               # model calls in one answer
 READ_PASSAGES = 10           # passages one read_source call returns
@@ -648,12 +650,13 @@ class Plan:
 def stream(plan: Plan) -> StreamingResponse:
     def events() -> Iterator[str]:
         db = SessionLocal()
+        started, out = time.monotonic(), {"ok": False, "error": "", "chat_id": plan.chat_id}   # for the activity log
+        result = None
         try:
             c = db.get(PkChat, plan.chat_id) if plan.chat_id else None
             past = [pk.message_dict(m) for m in db.scalars(select(PkMessage).where(PkMessage.chat_id == c.id).order_by(PkMessage.id))] if c else []
             if plan.replace_from:
                 past = [m for m in past if m["id"] < plan.replace_from]
-            result = None
             for ev in converse(db, plan.scope, plan.question, past):
                 if ev["type"] == "result":
                     result = ev
@@ -674,6 +677,10 @@ def stream(plan: Plan) -> StreamingResponse:
             db.add(reply)
             c.updated_at = now()
             db.commit()
+            out.update(ok=True, chat_id=c.id, title=c.title, message_id=reply.id)
+            # logged now, while the answer is complete: if the person leaves before the follow-ups, the rest may never run
+            _log_safely(plan, result, out, started)
+            out["logged"] = True
             yield sse({"type": "done", "chat": plan.chat_dict(db, c), "question": pk.message_dict(asked), "message": pk.message_dict(reply)})
             if (not result["ask"] or fresh) and ai.provider(AREA):
                 extra = after(plan.question, result["text"], title=fresh)
@@ -692,15 +699,43 @@ def stream(plan: Plan) -> StreamingResponse:
                         yield sse({"type": "followups", "message_id": reply.id, "questions": extra["followups"]})
         except ai.AIError as e:
             db.rollback()
+            out["error"] = f"AI error: {e}"
             yield sse({"type": "error", "detail": f"The AI did not answer ({e}). Try again in a moment."})
+        except GeneratorExit:                                # the person pressed Stop or left: nothing was saved
+            out["error"] = out["error"] or "Stopped before the answer finished"
+            raise
         except Exception as e:                               # noqa: BLE001  the stream has started: report, don't raise
             db.rollback()
+            out["error"] = f"{type(e).__name__}: {e}"
             yield sse({"type": "error", "detail": f"Something went wrong ({type(e).__name__}). Try again."})
         finally:
             db.close()
+            if not out.get("logged"):                    # it failed or was stopped before the answer was saved
+                _log_safely(plan, result, out, started)
 
     # X-Accel-Buffering: nginx would otherwise hold the whole reply back until it is finished
     return StreamingResponse(events(), media_type="text/event-stream", headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
+
+def _log_safely(plan: "Plan", result: dict | None, out: dict, started: float) -> None:
+    try:
+        _log_turn(plan, result, out, int((time.monotonic() - started) * 1000))
+    except Exception:                                        # noqa: BLE001  the log must never break a chat
+        log.warning("chat turn not logged", exc_info=True)
+
+
+def _log_turn(plan: "Plan", result: dict | None, out: dict, ms: int) -> None:
+    """The whole turn in the activity log: question, answer, steps, sources, citations, model, time, or what went wrong."""
+    s = plan.scope
+    r = result or {}
+    activity_log.record_chat(
+        user_id=s.user_id, user_name=s.user_name, project_id=None if s.team else (s.project_ids[0] if s.project_ids else None),
+        chat_id=out.get("chat_id"), where=f"Team KB · {s.title.removeprefix('Team KB: ')}" if s.team else f"Personal KB · {s.title}",
+        question=plan.question, answer=r.get("text", ""), ms=ms, ok=out.get("ok", False) and not out.get("error"),
+        error=out.get("error", ""), chat_title=out.get("title", ""), message_id=out.get("message_id"), edited_from=plan.replace_from,
+        source_ids=plan.source_ids, citations=r.get("cites", []), steps=r.get("steps", []), thinking=r.get("thinking", ""),
+        ask=r.get("ask"), saved=r.get("saved", []),
+        model=ai.model("personal", AREA), provider=ai.provider(AREA), instructions=bool(s.instructions.strip()))
 
 
 class ChatIn(BaseModel):

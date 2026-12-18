@@ -240,7 +240,7 @@ function Personal() {
             </div>
             <p className="mt-1 flex items-start gap-1.5 text-xs text-muted">
               {visitor || p.is_public ? <><Globe className="mt-0.5 size-3 shrink-0" /> Public: anyone signed in can read and ask.</>
-                : p.members === 1 ? <><Lock className="mt-0.5 size-3 shrink-0" /> Just you.{p.team_can_ask ? "" : " No one else can see, search or ask these sources, admins included."}</>
+                : p.members === 1 ? <><Lock className="mt-0.5 size-3 shrink-0" /> Just you.</>
                 : <><Users className="mt-0.5 size-3 shrink-0" /> Shared with the {p.members} people in this project.</>}
             </p>
             {p.team_can_ask && <p className="mt-1 flex items-start gap-1.5 text-xs text-muted"><Users className="mt-0.5 size-3 shrink-0" /> The dev team can also ask about this project in Team KB.</p>}

@@ -76,10 +76,11 @@ def test_routes_need_login() -> None:
 def test_only_login_is_public() -> None:
     from app.personal import pk_user
     from app.team import team_user
+    from app.activity_log import viewer
     from app.users import work_user
 
-    def needs_login(r: APIRoute) -> bool:                   # pk_user/work_user depend on current_user, team_user on pk_user
-        return any(d.call in (current_user, pk_user, team_user, work_user) for d in r.dependant.dependencies)
+    def needs_login(r: APIRoute) -> bool:                   # pk_user/work_user/viewer depend on current_user, team_user on pk_user
+        return any(d.call in (current_user, pk_user, team_user, work_user, viewer) for d in r.dependant.dependencies)
 
     # routes added straight on `app` are the only ones outside the locked router; "forgot password" only notifies admins
     direct = [r for r in app.routes if isinstance(r, APIRoute)]
