@@ -1,6 +1,6 @@
 FROM python:3.11-slim
-# pdftotext is used when importing a scope topic list from a PDF.
-RUN apt-get update && apt-get install -y --no-install-recommends poppler-utils \
+# poppler-utils: pdftotext / pdftoppm (PDFs); tesseract: reads scanned PDFs and pictures in Personal KB (OCR).
+RUN apt-get update && apt-get install -y --no-install-recommends poppler-utils tesseract-ocr tesseract-ocr-eng \
     && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 COPY requirements.txt .

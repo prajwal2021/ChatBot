@@ -518,7 +518,7 @@ class PkSource(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     project_id: Mapped[int | None] = mapped_column(ForeignKey("pk_projects.id", ondelete="CASCADE"), index=True)
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)   # who added it
-    kind: Mapped[str] = mapped_column(String(8), default="file")          # file | note
+    kind: Mapped[str] = mapped_column(String(8), default="file")          # file | note | web (a link, read again to keep up)
     title: Mapped[str] = mapped_column(Text)
     filename: Mapped[str | None] = mapped_column(Text)                    # the name it was uploaded with
     stored: Mapped[str | None] = mapped_column(Text)                      # where the original is kept, under the data folder
@@ -529,6 +529,13 @@ class PkSource(Base):
     text: Mapped[str] = mapped_column(Text, default="")                   # what was read from it
     chunks: Mapped[int] = mapped_column(Integer, default=0)
     embedded: Mapped[bool] = mapped_column(Boolean, default=False)        # False: found by keywords only
+    url: Mapped[str | None] = mapped_column(Text)                         # web: the link it was added with
+    checked_at: Mapped[datetime | None] = mapped_column(TS)               # web: last read from the link
+    content_hash: Mapped[str] = mapped_column(String(64), default="")     # web: of the text, to tell when the page changed
+    summary: Mapped[str] = mapped_column(Text, default="")                # a short AI summary, when the AI is on
+    tags: Mapped[list] = mapped_column(JSONB, default=list)               # the person's own labels, to filter the list
+    progress: Mapped[dict] = mapped_column(JSONB, default=dict)           # while it's being read: {stage, done, total}
+    ocr: Mapped[bool] = mapped_column(Boolean, default=False)             # its text came from pictures of pages
     created_at: Mapped[datetime] = mapped_column(TS, default=now)
     updated_at: Mapped[datetime] = mapped_column(TS, default=now)
 
