@@ -138,3 +138,39 @@ def test_forgot_password_tells_admins_and_reveals_nothing(app_on) -> None:
     assert n.user_id == ada.id and n.title == "Ryan forgot their password" and n.href.endswith("/users?open=" + str(n.href.split("=")[-1]))
     c.post("/api/password-help", json={"name": "ryan@ttu.edu"})                  # once a day per person
     assert len(s.scalars(select(Notice).where(Notice.kind == "password_help")).all()) == 1
+
+
+@needs_db
+def test_view_only_reads_every_kb_but_changes_nothing(app_on) -> None:
+    from app.models import User
+
+    s, bot, other, ada, TC = app_on
+    admin, _ = sign_in(TC, "Ada", "adminpass1")
+    r = admin.post("/api/admin/users", json={"name": "Vic", "password": "startpass1", "kb_ids": [bot.id, other.id],
+                                             "kb_view_only": True, "agentscope": True, "team_role": "member"})
+    assert r.status_code == 200 and r.json()["kb_view_only"] is True and r.json()["agentscope"] is True
+    s.get(User, r.json()["id"]).must_change_password = False
+    s.commit()
+    vic, _ = sign_in(TC, "Vic", "startpass1")
+    me = vic.get("/api/me").json()
+    assert me["kb_view_only"] and me["agentscope"] and me["orbit"] and me["team_role"] == "member" and me["owns"] == []
+    assert sorted(k["key"] for k in me["kbs"]) == ["k12", "online"]
+
+    # reads, releases included
+    assert vic.get("/api/chatbots/k12/servicenow/overview").status_code == 200
+    assert vic.get("/api/chatbots/k12/servicenow/overview").json()["releases"] is True
+    assert vic.get("/api/chatbots/k12/servicenow/versions").status_code == 200
+    # no change anywhere in KB Curation
+    for method, path in [("post", "/api/chatbots/k12/servicenow/publish"), ("post", "/api/chatbots/k12/servicenow/articles"),
+                         ("patch", "/api/servicenow/articles/1"), ("post", "/api/servicenow/articles/1/approve"),
+                         ("post", "/api/chatbots/k12/chatbot/publish"), ("put", "/api/chatbots/k12/support"),
+                         ("post", "/api/chatbots/k12/feedback/1/reply"), ("post", "/api/signal/topics/1/draft")]:
+        r = getattr(vic, method)(path, json={})
+        assert r.status_code == 403 and r.json()["detail"] == "Your account can view knowledge bases but not change them.", (path, r.text)
+    # everything else stays open
+    assert vic.get("/api/work/projects").status_code == 200
+    assert vic.get("/api/personal/team/people").status_code == 200
+    assert vic.post("/api/me/password", json={"current": "startpass1", "new": "vics-own-pw1"}).status_code == 200
+
+    # admins and KB owners never become view-only
+    assert admin.patch(f"/api/admin/users/{me['id']}", json={"role": "kb_owner"}).json()["kb_view_only"] is False

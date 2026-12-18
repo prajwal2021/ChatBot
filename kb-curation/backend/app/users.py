@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import argparse
 import getpass
+import re
 import hashlib
 import hmac
 import secrets
@@ -29,6 +30,13 @@ MIN_PASSWORD = 8
 ROLES = ("admin", "kb_owner", "member")
 # Routes someone with must_change_password may still call: who they are, change it, sign out.
 PASSWORD_FIRST = ("/api/me", "/api/me/password", "/api/logout")
+# KB Curation content. Someone with kb_view_only may read these but not change them: any other method is refused.
+# Signal, Personal KB, Team KB, Orbit and Worklog are other products and are not covered.
+KB_PATHS = ("/api/chatbots", "/api/servicenow/", "/api/sources", "/api/entries", "/api/categories")
+KB_READS = re.compile(r"^/api/chatbots/[^/]+/try$")      # a POST that only asks the live chatbot a question
+KB_WRITES = re.compile(r"^/api/signal/topics/\d+/draft$")  # outside KB_PATHS but writes a KB article (Signal → draft)
+SAFE = ("GET", "HEAD", "OPTIONS")
+VIEW_ONLY = "Your account can view knowledge bases but not change them."
 # scrypt cost: ~50 ms per hash, slow enough to make guessing billions of passwords impractical
 N, R, P = 2**14, 8, 1
 
@@ -69,6 +77,8 @@ def add_user_columns(con) -> None:
     con.exec_driver_sql("ALTER TABLE users ADD COLUMN IF NOT EXISTS email VARCHAR(200)")
     con.exec_driver_sql("CREATE UNIQUE INDEX IF NOT EXISTS users_email_lower ON users (lower(email))")
     con.exec_driver_sql("ALTER TABLE users ADD COLUMN IF NOT EXISTS must_change_password BOOLEAN NOT NULL DEFAULT false")
+    con.exec_driver_sql("ALTER TABLE users ADD COLUMN IF NOT EXISTS kb_view_only BOOLEAN NOT NULL DEFAULT false")
+    con.exec_driver_sql("ALTER TABLE users ADD COLUMN IF NOT EXISTS agentscope BOOLEAN NOT NULL DEFAULT false")
 
 
 def token_hash(token: str) -> str:
@@ -92,6 +102,20 @@ def manages(user: User, bot_id: int) -> bool:
     return bool(user.is_admin or (is_kb_owner(user) and bot_id in (user.kb_ids or [])))
 
 
+def view_only(user: User) -> bool:
+    """Sees their knowledge bases but changes nothing in them (never an admin or KB owner)."""
+    return bool(user.kb_view_only and not user.is_admin and not is_kb_owner(user))
+
+
+def sees_releases(user: User, bot_id: int, cats: set[int] | None = None) -> bool:
+    """May look at releases: whoever runs the KB, and a view-only person who has the whole of it."""
+    return manages(user, bot_id) or (view_only(user) and bot_id in (user.kb_ids or []))
+
+
+def can_agentscope(user: User) -> bool:
+    return bool(user.is_admin or user.agentscope)
+
+
 def can_work(user: User) -> bool:
     """May open Orbit & Worklog: admins, and members with Personal KB on. Never a KB owner."""
     return bool(user.is_admin or (user.personal_kb and not is_kb_owner(user)))
@@ -107,6 +131,8 @@ def set_role(user: User, role: str) -> None:
     if role == "kb_owner":
         user.cat_ids = []
         user.team_role = None
+    if role != "member":
+        user.kb_view_only = False              # admins and KB owners change what they see
 
 
 def current_user(request: Request, kb_session: str | None = Cookie(default=None), db: Session = Depends(get_db)) -> User:
@@ -120,8 +146,12 @@ def current_user(request: Request, kb_session: str | None = Cookie(default=None)
     user = db.get(User, s.user_id) if s else None
     if not user:
         raise HTTPException(401, "Please sign in")
-    if user.must_change_password and request.url.path not in PASSWORD_FIRST:
+    path = request.url.path
+    if user.must_change_password and path not in PASSWORD_FIRST:
         raise HTTPException(403, "Choose a new password first.")
+    kb_write = (path.startswith(KB_PATHS) and not KB_READS.match(path)) or KB_WRITES.match(path)
+    if request.method not in SAFE and kb_write and view_only(user):
+        raise HTTPException(403, VIEW_ONLY)
     return user
 
 

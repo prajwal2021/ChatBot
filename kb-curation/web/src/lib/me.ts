@@ -12,6 +12,8 @@ export type Me = {
   kbs: { key: string; name: string; whole: boolean }[];   // every knowledge base they can open
   must_change_password: boolean;
   created_at: string;
+  kb_view_only: boolean;                            // sees their knowledge bases, changes nothing in them
+  agentscope: boolean;                              // AgentScope is open to them
 };
 
 export const ROLE_LABEL: Record<Role, string> = { admin: "Admin", kb_owner: "KB owner", member: "Member" };

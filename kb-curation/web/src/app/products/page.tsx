@@ -34,7 +34,7 @@ const PRODUCTS: Product[] = [
   { id: "agentscope", name: "AgentScope", group: "Evaluate", icon: FlaskConical, tint: "bg-violet-600", external: true,
     tagline: "Judges every chatbot and phone-agent answer.",
     points: ["Flags hallucinations and policy misses", "Scores chat and voice side by side", "Feeds Signal with every gap"],
-    href: () => "/agentscope/", can: (me) => me.is_admin },
+    href: () => "/agentscope/", can: (me) => me.is_admin || me.agentscope },
   { id: "personal", name: "Personal KB", group: "Your work", icon: Lock, tint: "bg-ink",
     tagline: "Your own files and notes, with an assistant that answers from them.",
     points: ["Upload PDFs, Word files and notes", "Private, or shared with a project team", "Answers cite the exact passage"],

@@ -1,5 +1,5 @@
 "use client";
-import { BookOpenCheck, ChevronDown, KeyRound, Lock, LogOut, Orbit, Settings, ShieldCheck } from "lucide-react";
+import { BookOpenCheck, ChevronDown, FlaskConical, KeyRound, Lock, LogOut, Orbit, Settings, ShieldCheck } from "lucide-react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
@@ -105,13 +105,14 @@ function Profile({ me }: { me: Me }) {
           {me.kbs.length === 0 ? <span className="text-muted">None</span> : me.kbs.map((k) => (
             <span key={k.key} className="block">
               {k.name}
-              <span className="text-xs text-muted">{me.is_admin || me.owns.includes(k.key) ? " · owner" : k.whole ? " · reviewer" : " · some categories"}</span>
+              <span className="text-xs text-muted">{me.is_admin || me.owns.includes(k.key) ? " · owner" : me.kb_view_only ? " · view only" : k.whole ? " · reviewer" : " · some categories"}</span>
             </span>
           ))}
         </span>
       </div>
       <div className={row}><span className="flex items-center gap-1.5 text-muted"><Lock className="size-3.5" /> Personal KB</span><span>{me.personal_kb ? (me.pk_can_create ? "On · creates projects" : "On") : "Off"}</span></div>
       <div className={row}><span className="flex items-center gap-1.5 text-muted"><Orbit className="size-3.5" /> Orbit &amp; Worklog</span><span>{me.orbit ? "On" : "Off"}</span></div>
+      <div className={row}><span className="flex items-center gap-1.5 text-muted"><FlaskConical className="size-3.5" /> AgentScope</span><span>{me.agentscope ? "On" : "Off"}</span></div>
       <p className="mt-3 flex items-start gap-1.5 text-xs text-muted"><ShieldCheck className="mt-px size-3.5 shrink-0" /> To change your name, email or access, ask an admin.</p>
     </Card>
   );

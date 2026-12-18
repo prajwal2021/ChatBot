@@ -9,12 +9,12 @@ from sqlalchemy.orm import Session
 
 from . import chatbot_kb, insights, servicenow as sn
 from .models import Activity, CbEntry, Chatbot, SnArticle, SnCategory, User, now
-from .users import allowed_cats, article_in, manages
+from .users import allowed_cats, article_in, manages, sees_releases
 from .web_agent import chat_link
 
 
 def home(db: Session, bot: Chatbot, cats: set[int] | None, user: User, weeks: int = 8) -> dict:
-    d = insights.insights(db, bot, cats, weeks=weeks, releases=manages(user, bot.id))
+    d = insights.insights(db, bot, cats, weeks=weeks, releases=sees_releases(user, bot.id))
     full = cats is None                                   # the Chatbot section and bot-wide history are for people with the whole KB
 
     # published articles by top-level category

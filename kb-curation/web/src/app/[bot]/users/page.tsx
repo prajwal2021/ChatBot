@@ -7,7 +7,7 @@ import { cn } from "@/lib/utils";
 import { useUrlState } from "@/lib/url-state";
 import { Avatar, Badge, Button, Card, Drawer, ErrorNote, inputCls, Label, Loading, Page, PageHeader, Switch, useToast } from "@/components/ui";
 
-type User = { id: number; name: string; email: string | null; role: Role; must_change_password: boolean; is_admin: boolean; kb_ids: number[]; cat_ids: number[]; personal_kb: boolean; pk_can_create: boolean; team_role: TeamRole | null; created_at: string };
+type User = { id: number; name: string; email: string | null; role: Role; must_change_password: boolean; kb_view_only: boolean; agentscope: boolean; is_admin: boolean; kb_ids: number[]; cat_ids: number[]; personal_kb: boolean; pk_can_create: boolean; team_role: TeamRole | null; created_at: string };
 type TeamRole = "member" | "manager";
 type Bot = { id: number; key: string; name: string };
 type Cat = { id: number; chatbot_id: number; parent_id: number | null; path: string; depth: number };
@@ -163,7 +163,7 @@ export default function UsersPage() {
                     <td className="px-3 py-2.5">
                       {u.is_admin ? <span className="inline-flex h-[22px] items-center rounded-full bg-brand-soft px-2 text-xs font-medium text-brand">Admin · everything</span>
                         : u.role === "kb_owner" ? <span className="flex flex-wrap items-center gap-1.5"><Badge tone="blue">KB owner</Badge>{bots.filter((b) => u.kb_ids.includes(b.id)).map((b) => b.name).join(" · ") || <span className="text-muted">No knowledge base yet</span>}</span>
-                        : curates(u) ? summary(u, bots, cats) : <span className="text-muted">—</span>}
+                        : curates(u) ? <>{summary(u, bots, cats)}{u.kb_view_only && <Badge tone="outline" className="ml-2">View only</Badge>}</> : <span className="text-muted">—</span>}
                     </td>
                     <td className="px-3 py-2.5">
                       {u.is_admin || u.personal_kb
@@ -204,6 +204,8 @@ function UserDrawer({ user, self, bots, cats, onClose, onDone }: { user: User | 
   const [pkUse, setPkUse] = useState(user?.personal_kb ?? true);
   const [pkCreate, setPkCreate] = useState(user?.pk_can_create ?? true);
   const [team, setTeam] = useState<TeamRole | null>(user?.team_role ?? null);   // null: not on the dev team
+  const [viewOnly, setViewOnly] = useState(user?.kb_view_only ?? false);
+  const [agentscope, setAgentscope] = useState(user?.agentscope ?? false);
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
 
@@ -212,7 +214,7 @@ function UserDrawer({ user, self, bots, cats, onClose, onDone }: { user: User | 
   const save = async () => {
     setBusy(true);
     setErr("");
-    const body = { role, email: email.trim(), kb_ids: grant.kb_ids, cat_ids: owner ? [] : grant.cat_ids, personal_kb: pkUse, pk_can_create: pkCreate,
+    const body = { role, email: email.trim(), kb_view_only: role === "member" && viewOnly, agentscope, kb_ids: grant.kb_ids, cat_ids: owner ? [] : grant.cat_ids, personal_kb: pkUse, pk_can_create: pkCreate,
                    team_role: !owner && (isAdmin || pkUse) ? team : null };
     try {
       if (user) {
@@ -309,6 +311,10 @@ function UserDrawer({ user, self, bots, cats, onClose, onDone }: { user: User | 
             <h3 className="text-[13px] font-semibold">Curation</h3>
             <p className="mb-3 text-xs text-muted">Which knowledge bases they can review. Leave all on “None” for someone who only uses Personal KB.</p>
             <Access bots={bots} cats={cats} value={grant} onChange={setGrant} />
+            <div className="mt-4">
+              <Switch on={viewOnly} onChange={setViewOnly} label="View only"
+                hint="They see these knowledge bases, releases included, but can't edit, approve, release or publish anything in them." />
+            </div>
           </section>
         )}
 
@@ -340,6 +346,14 @@ function UserDrawer({ user, self, bots, cats, onClose, onDone }: { user: User | 
           {isAdmin && <p className="mt-3 rounded-[10px] border border-blue-100 bg-blue-50 px-3 py-2 text-xs text-blue-800">Admins can always use Personal KB and create projects.</p>}
           {owner && <p className="mt-3 rounded-[10px] border border-blue-100 bg-blue-50 px-3 py-2 text-xs text-blue-800">KB owners never get Orbit, Worklog or Team KB, whatever these switches say.</p>}
         </section>
+
+        {!isAdmin && (
+          <section className={section}>
+            <h3 className="mb-3 text-[13px] font-semibold">Other apps</h3>
+            <Switch on={agentscope} onChange={setAgentscope} label="AgentScope"
+              hint="Open the evaluation app that judges every chatbot and phone-agent answer. Admins always can." />
+          </section>
+        )}
 
         {err && <p className="mb-3 text-sm text-orange-600">{err}</p>}
         <div className="sticky bottom-0 -mx-6 -mb-5 flex items-center gap-2 border-t border-line bg-subtle px-6 py-3.5">

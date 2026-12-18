@@ -24,7 +24,8 @@ from .diffing import line_diff
 from .pipeline import record
 from .models import (Activity, Category, Chatbot, Comment, CrawlRun, Entry, EntryEvent, KbVersion, LoginSession, Page, PageEvent,
                      PkProject, PkSource, ScopeTopic, SnArticle, SnCategory, Source, User, now)
-from .users import (MIN_PASSWORD, ROLES, actor, add_user_columns, allowed_cats, article_in, can_work, current_user, find_user,
+from .users import (MIN_PASSWORD, ROLES, actor, add_user_columns, allowed_cats, article_in, can_agentscope, can_work, current_user,
+                    find_user, view_only,
                     manages, set_role,
                     hash_password, owned, require_admin, token_hash, verify_password)
 
@@ -267,7 +268,8 @@ def me(user: User = Depends(current_user), db: Session = Depends(get_db)):
             "pk_only": pk and not user.is_admin and not user.kb_ids and not user.cat_ids, "orbit": can_work(user),
             "owns": [k for i, k, _ in bots if manages(user, i)],
             "kbs": [{"key": k, "name": n, "whole": allowed_cats(db, user, i) is None} for i, k, n in bots if allowed_cats(db, user, i) != set()],
-            "must_change_password": bool(user.must_change_password), "created_at": user.created_at}
+            "must_change_password": bool(user.must_change_password), "created_at": user.created_at,
+            "kb_view_only": view_only(user), "agentscope": can_agentscope(user)}
 
 
 @api.post("/api/me/password")
@@ -1129,6 +1131,8 @@ class NewUserIn(BaseModel):
     password: str
     role: Role | None = None          # wins over is_admin when sent
     is_admin: bool = False
+    kb_view_only: bool = False
+    agentscope: bool = False
     kb_ids: list[int] = []
     cat_ids: list[int] = []
     personal_kb: bool = True
@@ -1140,6 +1144,8 @@ class UserIn(BaseModel):
     role: Role | None = None
     email: str | None = None          # applied only when sent: "" clears it
     is_admin: bool | None = None
+    kb_view_only: bool | None = None
+    agentscope: bool | None = None
     kb_ids: list[int] | None = None
     cat_ids: list[int] | None = None
     personal_kb: bool | None = None
@@ -1151,7 +1157,8 @@ class UserIn(BaseModel):
 def user_dict(u: User) -> dict:
     return {"id": u.id, "name": u.name, "email": u.email, "role": u.role, "is_admin": bool(u.is_admin), "kb_ids": u.kb_ids or [],
             "cat_ids": u.cat_ids or [], "personal_kb": bool(u.personal_kb), "pk_can_create": bool(u.pk_can_create),
-            "team_role": u.team_role, "must_change_password": bool(u.must_change_password), "created_at": u.created_at}
+            "team_role": u.team_role, "must_change_password": bool(u.must_change_password), "created_at": u.created_at,
+            "kb_view_only": bool(u.kb_view_only), "agentscope": bool(u.agentscope)}
 
 
 def _email(db: Session, email: str | None, uid: int | None = None) -> str | None:
@@ -1214,7 +1221,8 @@ def create_user(b: NewUserIn, _: User = Depends(require_admin), db: Session = De
     u = User(name=name, email=_email(db, b.email), password_hash=hash_password(b.password), kb_ids=_kb_ids(db, b.kb_ids),
              cat_ids=_cat_ids(db, b.cat_ids), personal_kb=b.personal_kb, pk_can_create=b.pk_can_create,
              team_role=b.team_role if b.is_admin or b.personal_kb else None,   # Team KB lives inside Personal KB
-             must_change_password=True)                                    # the starting password is the admin's: theirs on first sign-in
+             must_change_password=True,                                    # the starting password is the admin's: theirs on first sign-in
+             kb_view_only=b.kb_view_only, agentscope=b.agentscope)
     set_role(u, b.role or ("admin" if b.is_admin else "member"))
     db.add(u)
     db.commit()
@@ -1241,6 +1249,10 @@ def update_user(uid: int, b: UserIn, me: User = Depends(require_admin), db: Sess
     role = b.role or (None if b.is_admin is None else "admin" if b.is_admin else ("member" if u.is_admin else u.role))
     if role and role != "admin" and u.id == me.id:
         raise HTTPException(400, "You can't remove your own admin access.")
+    if b.kb_view_only is not None:
+        u.kb_view_only = b.kb_view_only
+    if b.agentscope is not None:
+        u.agentscope = b.agentscope
     if "email" in b.model_fields_set:
         u.email = _email(db, b.email, u.id)
     if b.kb_ids is not None:

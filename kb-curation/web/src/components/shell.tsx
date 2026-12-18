@@ -2,7 +2,7 @@
 import { NoticeBell } from "@/components/notices";
 import { ProfileMenu } from "@/components/account";
 import { runs, useMe } from "@/lib/me";
-import { BookOpenCheck, ChartColumn, Check, ChevronsUpDown, GitCompareArrows, Globe, History, Info, Link2, ListChecks, Plus, Rocket, Users, Bot as BotIcon, ExternalLink, LayoutDashboard, LayoutGrid, LifeBuoy, Lock, MessagesSquare, Orbit, Radar, ShieldCheck, Waypoints, Search, Phone, MessageSquareText } from "lucide-react";
+import { BookOpenCheck, ChartColumn, Check, ChevronsUpDown, GitCompareArrows, Globe, History, Info, Link2, ListChecks, Plus, Rocket, Users, Bot as BotIcon, ExternalLink, LayoutDashboard, Eye, LayoutGrid, LifeBuoy, Lock, MessagesSquare, Orbit, Radar, ShieldCheck, Waypoints, Search, Phone, MessageSquareText } from "lucide-react";
 import Link from "next/link";
 import { useParams, usePathname, useRouter } from "next/navigation";
 import { useEffect, useRef, useState, type ReactNode } from "react";
@@ -139,7 +139,7 @@ export function Shell({ children }: { children: ReactNode }) {
           {NAV.filter((g) => g.group !== "Chatbot" || current?.whole !== false).map((g) => (g.group === "Chatbot" && current?.direct_feed ? { ...g, items: g.items.filter((it) => ["/chatbot", "/chatbot/web", "/chatbot/voice"].includes(it.href)) } : g)).map((g, gi) => (
             <div key={gi} className="mt-3">
               {g.group && <div className="px-2.5 pb-1 text-[11px] font-medium uppercase tracking-wider text-neutral-500">{g.group}</div>}
-              {g.items.filter((it) => (!it.admin || me?.is_admin) && (!it.owner || runs(me, bot)) && (!it.whole || current?.whole !== false)).map((it) => {
+              {g.items.filter((it) => (!it.admin || me?.is_admin) && (!it.owner || runs(me, bot) || !!me?.kb_view_only) && (!it.whole || current?.whole !== false)).map((it) => {
                 const href = `/${bot}${it.href}`;
                 const active = it.href === "" || it.exact ? path === href : path.startsWith(href);
                 const count = it.badge === "web" ? current?.waiting : it.badge === "sn" ? current?.sn_waiting : it.badge === "cb" ? current?.cb_waiting
@@ -189,7 +189,14 @@ export function Shell({ children }: { children: ReactNode }) {
 
       {/* one Try in chatbot widget for every page of this KB, so it stays open while people move around */}
       <TryChatProvider bot={bot}>
-        <main className="scroll-thin min-w-0 flex-1 overflow-y-auto">{children}</main>
+        <main className="scroll-thin min-w-0 flex-1 overflow-y-auto">
+          {me?.kb_view_only && (
+            <div role="status" className="sticky top-0 z-20 flex items-center gap-2 border-b border-sky-100 bg-sky-50 px-8 py-2 text-[13px] text-sky-900">
+              <Eye className="size-4 shrink-0" /><b className="shrink-0 font-semibold">View only.</b><span>You can look around this knowledge base, but changes, approvals, releases and publishing are turned off for your account.</span>
+            </div>
+          )}
+          {children}
+        </main>
       </TryChatProvider>
 
       {adding && <NewBot onClose={() => setAdding(false)} onDone={(k, chatbot) => { setAdding(false); reload(); router.push(chatbot ? `/${k}/chatbot/web` : `/${k}/servicenow`); toast("Knowledge base created."); }} />}

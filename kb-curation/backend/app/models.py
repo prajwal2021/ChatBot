@@ -255,6 +255,8 @@ class User(Base):
     role: Mapped[str] = mapped_column(String(12), default="member")   # admin | kb_owner | member (see users.ROLES); is_admin follows it
     email: Mapped[str | None] = mapped_column(String(200), nullable=True)   # signs in with this or the name
     must_change_password: Mapped[bool] = mapped_column(Boolean, default=False)   # a password an admin set: change it before anything else
+    kb_view_only: Mapped[bool] = mapped_column(Boolean, default=False)   # sees their KBs (releases too) but changes nothing in them
+    agentscope: Mapped[bool] = mapped_column(Boolean, default=False)     # may open AgentScope (admins always may)
     created_at: Mapped[datetime] = mapped_column(TS, default=now)
 
 
