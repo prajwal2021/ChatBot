@@ -10,11 +10,14 @@ from typing import Optional
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, status
 
+from agents_config import AGENTS
+
 
 router = APIRouter(prefix="/api/v1/traces", tags=["traces"])
 
 VALID_AGENTS = {"ttu-online", "k12", "lms"}
 TRACE_DIR = Path(__file__).parent / "traces"
+_AGENT_KEY = re.compile(r"[a-z0-9][a-z0-9-]{0,62}")
 
 _DATE_FILE_PATTERN = re.compile(r"^(\d{4}-\d{2}-\d{2})\.jsonl$")
 
@@ -42,9 +45,13 @@ def require_trace_api_key(authorization: Optional[str] = Header(default=None)) -
 
 
 def _validated_agent(agent: str) -> str:
-    if agent not in VALID_AGENTS:
-        raise HTTPException(status_code=400, detail="Invalid agent")
-    return agent
+    """A chatbot this server answers for: the built-in ones, the ones added from KB Curation (in AGENTS while they
+    exist), and one removed since whose traces are still here, so evaluators can still read them."""
+    if agent in VALID_AGENTS or agent in AGENTS:
+        return agent
+    if _AGENT_KEY.fullmatch(agent or "") and (TRACE_DIR / agent).is_dir():
+        return agent
+    raise HTTPException(status_code=400, detail="Invalid agent")
 
 
 def _selected_date(date: Optional[str]) -> str:
