@@ -5,6 +5,7 @@ Four kinds of rows in `activity_logs`:
          timing, or the error (assistant.stream calls record_chat)
   api    every API call a signed-in person makes: method, path, query, status, time, and the JSON body of a change with
          passwords, tokens and keys blanked (LogRequests, an ASGI middleware)
+  connector  every tool Claude calls through the Claude connector (orbit_connect): the tool, its arguments, its whole answer
   page   every page they open, and
   click  every button, link, tab, menu item or option they click: its label, the element, the link, the page.
          Both come from the browser in batches (POST /api/logs/events, components/activity.tsx); typed text is never sent.
@@ -38,7 +39,7 @@ from .models import TS, LoginSession, PkProject, User, now
 from .users import current_user, token_hash
 
 log = logging.getLogger(__name__)
-KINDS = ("chat", "api", "page", "click")
+KINDS = ("chat", "api", "page", "click", "connector")   # connector: a tool Claude called through the Claude connector
 
 
 class ActivityLog(Base):

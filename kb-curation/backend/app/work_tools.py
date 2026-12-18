@@ -454,9 +454,9 @@ TOOLS: list[Tool] = [
 BY_NAME = {t.name: t for t in TOOLS}
 
 
-def call(db: Session, ctx: core.Ctx, name: str, args: dict) -> tuple[str, bool]:
-    """Run a tool. Returns (text, is_error). Commits what it changed; rolls back on a refusal."""
-    t = BY_NAME.get(name)
+def call(db: Session, ctx: core.Ctx, name: str, args: dict, table: dict | None = None) -> tuple[str, bool]:
+    """Run a tool (from `table`, by default Orbit's). Returns (text, is_error). Commits what it changed; rolls back on a refusal."""
+    t = (table if table is not None else BY_NAME).get(name)
     if t is None:
         return f"Unknown tool {name}.", True
     args = args or {}

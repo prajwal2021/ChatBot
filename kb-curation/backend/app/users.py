@@ -174,6 +174,18 @@ def article_in(cats: set[int] | None):
     return true() if cats is None else SnArticle.category_id.in_(cats) | SnArticle.p_category_id.in_(cats)
 
 
+def can_connect(user: User) -> bool:
+    """May use the Claude connector: for Orbit (can_work) or for Personal KB."""
+    return bool(can_work(user) or user.is_admin or user.personal_kb)
+
+
+def connect_user(user: User = Depends(current_user)) -> User:
+    """The signed-in user, if the Claude connector has anything for them (Orbit, or Personal KB)."""
+    if not can_connect(user):
+        raise HTTPException(403, "Nothing in KB Curation is turned on for Claude on your account.")
+    return user
+
+
 def work_user(user: User = Depends(current_user)) -> User:
     """The signed-in user, if Orbit & Worklog are open to them (see can_work)."""
     if not can_work(user):

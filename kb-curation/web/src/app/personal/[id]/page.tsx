@@ -1,9 +1,10 @@
 "use client";
-import { AlertTriangle, ArrowLeft, BookOpenCheck, Check, Download, Eye, FileText, Globe, History, Loader2, Lock, MessageSquare, MessageSquarePlus, NotebookPen, Pencil, RefreshCw, Search, Settings, SlidersHorizontal, Star, Trash2, Upload, Users, X } from "lucide-react";
+import { AlertTriangle, ArrowLeft, BookOpenCheck, Check, Download, Eye, FileText, Globe, History, Loader2, Lock, MessageSquare, MessageSquarePlus, NotebookPen, Pencil, RefreshCw, Search, Settings, SlidersHorizontal, Sparkles, Star, Trash2, Upload, Users, X } from "lucide-react";
 import Link from "next/link";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { chatsChanged } from "../rail";
+import { OpenInClaude } from "../claude";
 import { API, api, useApi } from "@/lib/api";
 import { Avatar, Badge, Button, Drawer, ErrorNote, inputCls, Label, Loading, Modal, Tabs, ToastProvider, useToast } from "@/components/ui";
 import { ago, cn } from "@/lib/utils";
@@ -132,6 +133,7 @@ function Personal() {
   };
   const newChat = () => { if (asking || !show(null)) return; setChat(null); setMsgs([]); setHistory(false); setCite(null); setScope([]); };
   const [renaming, setRenaming] = useState<string | null>(null);
+  const [inClaude, setInClaude] = useState(false);
   const editChat = async (b: { title?: string; starred?: boolean }) => {
     if (!chat) return;
     try { const c = await api<Chat>(`${base}/chats/${chat.id}`, { method: "PATCH", body: b }); setChat((cur) => (cur ? { ...cur, ...c } : cur)); chats.reload(); chatsChanged(); }
@@ -323,6 +325,7 @@ function Personal() {
                       <Star className="size-3.5" fill={chat.starred ? "currentColor" : "none"} /></button>}
                   </h2>
                 )}
+                {chat?.mine && <Button size="sm" disabled={asking} onClick={() => setInClaude(true)} title="Open in Claude: carry this chat on there" aria-label="Open in Claude"><Sparkles className="size-3.5 text-[#d97757]" /><span className="hidden 2xl:inline">Open in Claude</span></Button>}
                 <Button size="sm" disabled={asking} onClick={() => setHistory((h) => !h)}><History className="size-3.5" /> Chats{chats.data?.length ? ` (${chats.data.length})` : ""}</Button>
                 <Button size="sm" disabled={asking} onClick={newChat}><MessageSquarePlus className="size-3.5" /> New chat</Button>
               </div>
@@ -379,6 +382,7 @@ function Personal() {
         </section>
       </div>
       {drag && <div className="pointer-events-none fixed inset-0 z-50 flex items-center justify-center bg-ink/40"><p className="rounded-2xl bg-white px-8 py-6 text-base font-semibold shadow-xl">Drop to add to {p.name}</p></div>}
+      {inClaude && chat && <OpenInClaude chat={chat} project={p.name} onClose={() => { setInClaude(false); if (chat) loadChat(chat.id); }} />}
       {panel === "team" && <TeamPanel base={base} p={p} meId={me.data?.id} onClose={() => setPanel(null)} onSaved={() => { project.reload(); setPanel(null); }} />}
       {panel === "settings" && <SettingsPanel base={base} p={p} onClose={() => setPanel(null)} onSaved={() => { project.reload(); setPanel(null); }} />}
     </div>

@@ -16,7 +16,7 @@ def env(monkeypatch):
     from sqlalchemy import create_engine
     from sqlalchemy.orm import sessionmaker
 
-    from app import db as dbmod, servicenow as sn
+    from app import activity_log, db as dbmod, servicenow as sn  # noqa: F401  activity_log: its table is created too
     from app.db import Base
     from app.models import Chatbot
 
