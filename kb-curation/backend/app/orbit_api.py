@@ -17,7 +17,7 @@ from sqlalchemy.orm import Session
 from . import ai, orbit_ai, work_core as core
 from .db import get_db
 from .models import User, now
-from .users import work_user
+from .users import connect_user, work_user
 from .work_models import OrbitChat, OrbitFolder, OrbitMessage, OrbitSession, OrbitToken, WorkChange, WorkProject
 
 router = APIRouter(prefix="/api/orbit")
@@ -330,7 +330,7 @@ class TokenIn(BaseModel):
 
 
 @router.get("/connect")
-def connect(user: User = Depends(work_user), db: Session = Depends(get_db)):
+def connect(user: User = Depends(connect_user), db: Session = Depends(get_db)):
     from .orbit_connect import api_base, web_base
     toks = db.scalars(select(OrbitToken).where(OrbitToken.user_id == user.id, OrbitToken.revoked.is_(False), OrbitToken.kind != "refresh")
                       .order_by(OrbitToken.created_at.desc())).all()

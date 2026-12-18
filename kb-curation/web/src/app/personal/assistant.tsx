@@ -15,7 +15,8 @@ import type { Cite } from "./answer";
 export type Step = { id: string; tool: string; label: string; status: "running" | "done" | "error"; detail?: string };
 export type Ask = { question: string; options: string[]; multiple: boolean };
 export type Feedback = { rating: "up" | "down"; note: string; at: string };
-export type Meta = { steps?: Step[]; thinking?: string; ask?: Ask; followups?: string[]; saved?: { id: number; title: string }[]; feedback?: Feedback };
+export type Meta = { steps?: Step[]; thinking?: string; ask?: Ask; followups?: string[]; saved?: { id: number; title: string }[]; feedback?: Feedback;
+  via?: string };                                       // "Claude", "Claude Code": said in Claude and saved back with the connector
 export type Msg = { id: number; role: "user" | "assistant"; content: string; citations: Cite[]; source_ids?: number[]; meta?: Meta;
   pending?: boolean; stopped?: boolean };
 type Event =
@@ -333,6 +334,7 @@ export function Thread({ msgs, busy, readOnly, onSend, onCite, onSaveNote, citeE
             </div>
           ) : (
             <div key={m.id} className="group flex items-start justify-end gap-1">
+              {m.meta?.via && <span className="mt-2.5 shrink-0 text-[11px] font-medium text-[#c4684a]">In {m.meta.via}</span>}
               {canEdit && <span className="mt-1.5 opacity-0 transition-opacity group-hover:opacity-100"><IconBtn label="Edit message" onClick={() => setEditing({ id: m.id, text: m.content })}><Pencil className="size-3.5" /></IconBtn></span>}
               <p className="max-w-[80%] whitespace-pre-wrap rounded-2xl bg-neutral-100 px-4 py-2.5 text-[15px] leading-relaxed text-ink">{m.content}</p>
             </div>
@@ -344,6 +346,7 @@ export function Thread({ msgs, busy, readOnly, onSend, onCite, onSaveNote, citeE
         const streaming = !!m.pending && !!m.content;
         return (
           <div key={m.id} className="group">
+            {m.meta?.via && <p className="mb-2 inline-flex items-center gap-1.5 rounded-full bg-[#d97757]/10 px-2 py-0.5 text-[11.5px] font-medium text-[#b35a3d]"><Sparkles className="size-3" /> From {m.meta.via}</p>}
             <Activity meta={m.meta} pending={m.pending && !m.content} />
             {(m.content || !m.pending) && (
               m.meta?.ask ? (

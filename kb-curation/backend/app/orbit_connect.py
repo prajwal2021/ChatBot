@@ -24,12 +24,14 @@ from pydantic import BaseModel
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from . import ai, orbit_ai, work_core as core, work_tools as tools
+import time
+
+from . import activity_log, ai, orbit_ai, pk_tools, work_core as core, work_tools as tools
 from .config import PUBLIC_API_BASE, PUBLIC_WEB_BASE, WEB_ORIGIN
 from .db import get_db
 from .models import User, now
 from .work_models import OrbitFolder, OrbitOAuthClient, OrbitOAuthCode, OrbitSession, OrbitToken
-from .users import can_work, work_user
+from .users import can_connect, can_work, connect_user, work_user
 
 router = APIRouter()               # /mcp, /.well-known/*, /oauth/*  (outside /api, as OAuth clients expect)
 api = APIRouter(prefix="/api/orbit")
@@ -75,8 +77,8 @@ def token_user(request: Request, db: Session = Depends(get_db)) -> User:
     if not t or t.revoked or t.kind == "refresh" or (t.expires_at and t.expires_at < now()):
         raise HTTPException(401, "Sign in to Orbit, or send an Orbit token.", headers=_challenge())
     user = db.get(User, t.user_id)
-    if not user or not can_work(user):
-        raise HTTPException(403, "Orbit is not turned on for this account.")
+    if not user or not can_connect(user):
+        raise HTTPException(403, "Neither Orbit nor Personal KB is turned on for this account.")
     if not t.last_used_at or (now() - t.last_used_at).total_seconds() > 300:
         t.last_used_at = now()
         db.commit()
@@ -86,10 +88,24 @@ def token_user(request: Request, db: Session = Depends(get_db)) -> User:
 
 # ── MCP ───────────────────────────────────────────────────────────────────────
 
-INSTRUCTIONS = ("Orbit is this person's work tracker (Worklog) and work map: projects with keys (KBC), issues (KBC-12), sprints, "
-                "comments, time logged, and where each project was left off. For 'what am I working on' use orbit_my_work; to create or "
-                "change issues (also for teammates) use orbit_create_issue / orbit_update_issue. At the start of a task, call "
-                "orbit_where_left_off. When the person says what they did, or a piece of work ends, call orbit_log_work.")
+ORBIT_HELP = ("Orbit is this person's work tracker (Worklog) and work map: projects with keys (KBC), issues (KBC-12), sprints, "
+              "comments, time logged, and where each project was left off. For 'what am I working on' use orbit_my_work; to create or "
+              "change issues (also for teammates) use orbit_create_issue / orbit_update_issue. At the start of a task, call "
+              "orbit_where_left_off. When the person says what they did, or a piece of work ends, call orbit_log_work.")
+PK_HELP = ("Personal KB is this person's own knowledge bases of files and notes, with chats that answer from them. To continue a "
+           "Personal KB chat here (\"continue my Personal KB chat …\", a chat id), call pk_open_chat first, follow the project's "
+           "instructions, answer from its sources with pk_search and pk_read_source, and cite them by title. When they're done or "
+           "ask, save the new turns back with pk_save_to_chat so the chat in Personal KB is complete.")
+INSTRUCTIONS = ORBIT_HELP + " " + PK_HELP                  # kept for anything that imports it
+
+
+def _tools_for(user: User) -> list:
+    """The tools this person may use: Orbit's with Orbit access, Personal KB's with Personal KB."""
+    return [*(tools.TOOLS if can_work(user) else []), *(pk_tools.TOOLS if pk_tools.can_use(user) else [])]
+
+
+def _help_for(user: User) -> str:
+    return " ".join(h for h, on in ((ORBIT_HELP, can_work(user)), (PK_HELP, pk_tools.can_use(user))) if on)
 
 
 def _rpc_error(id_, code: int, msg: str) -> dict:
@@ -107,23 +123,29 @@ def _handle(db: Session, user: User, via: str, msg: dict) -> dict | None:
         return {"jsonrpc": "2.0", "id": id_, "result": {
             "protocolVersion": want if want in PROTOCOLS else PROTOCOLS[1],
             "capabilities": {"tools": {"listChanged": False}},
-            "serverInfo": {"name": "orbit", "title": "Orbit", "version": "1.0.0"},
-            "instructions": INSTRUCTIONS}}
+            "serverInfo": {"name": "orbit", "title": "KB Curation: Orbit and Personal KB", "version": "1.1.0"},
+            "instructions": _help_for(user)}}
     if method == "ping":
         return {"jsonrpc": "2.0", "id": id_, "result": {}}
     if method == "tools/list":
         return {"jsonrpc": "2.0", "id": id_, "result": {"tools": [
-            t.schema() | {"title": t.name.replace("orbit_", "").replace("_", " ").capitalize(),
-                          "annotations": {"readOnlyHint": not t.writes, "destructiveHint": False, "openWorldHint": False}} for t in tools.TOOLS]}}
+            t.schema() | {"title": t.name.replace("orbit_", "").replace("pk_", "Personal KB: ").replace("_", " ").capitalize(),
+                          "annotations": {"readOnlyHint": not t.writes, "destructiveHint": False, "openWorldHint": False}} for t in _tools_for(user)]}}
     if method == "tools/call":
         name, args = params.get("name"), params.get("arguments") or {}
-        if name not in tools.BY_NAME:
+        allowed = {t.name: t for t in _tools_for(user)}
+        if name not in allowed:
             return _rpc_error(id_, -32602, f"Unknown tool: {name}")
         ctx = core.Ctx(user, origin="connector", via=via)
+        started = time.monotonic()
         try:
-            text, err = tools.call(db, ctx, name, args if isinstance(args, dict) else {})
+            text, err = tools.call(db, ctx, name, args if isinstance(args, dict) else {}, table=allowed)
         except ai.AIError as e:
             text, err = f"Orbit's AI is unavailable: {e}", True
+        activity_log.record("connector", user_id=user.id, user_name=user.name, method="TOOL", path=name, status=500 if err else 200,
+                            ms=int((time.monotonic() - started) * 1000), summary=f"{via}: {name}",
+                            chat_id=int(args["chat"]) if name.startswith("pk_") and str(args.get("chat", "")).isdigit() else None,
+                            detail=activity_log.redact({"tool": name, "arguments": args, "result": text, "via": via}))
         return {"jsonrpc": "2.0", "id": id_, "result": {"content": [{"type": "text", "text": text}], "isError": err}}
     if method in ("resources/list", "prompts/list"):
         return {"jsonrpc": "2.0", "id": id_, "result": {"resources" if method.startswith("resources") else "prompts": []}}
@@ -246,15 +268,16 @@ class ApproveIn(BaseModel):
 
 
 @api.get("/oauth/client")
-def oauth_client(client_id: str, redirect_uri: str, user: User = Depends(work_user), db: Session = Depends(get_db)):
+def oauth_client(client_id: str, redirect_uri: str, user: User = Depends(connect_user), db: Session = Depends(get_db)):
     c = _client(db, client_id, redirect_uri)
     if c is None:
         raise HTTPException(400, "This sign-in link isn't valid any more. Start again from Claude.")
-    return {"name": c.name or "An app", "host": urlsplit(redirect_uri).hostname, "user": user.name}
+    return {"name": c.name or "An app", "host": urlsplit(redirect_uri).hostname, "user": user.name,
+            "orbit": can_work(user), "personal_kb": pk_tools.can_use(user)}   # what it will be able to use, for the approval page
 
 
 @api.post("/oauth/approve")
-def approve(b: ApproveIn, user: User = Depends(work_user), db: Session = Depends(get_db)):
+def approve(b: ApproveIn, user: User = Depends(connect_user), db: Session = Depends(get_db)):
     c = _client(db, b.client_id, b.redirect_uri)
     if c is None:
         raise HTTPException(400, "This sign-in link isn't valid any more. Start again from Claude.")

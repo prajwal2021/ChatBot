@@ -1,6 +1,6 @@
 "use client";
 import { Activity, ArrowLeft, BookOpenCheck, Check, ChevronLeft, ChevronRight, Copy, Download, FileText, Globe, Link2, MessageSquare,
-  MousePointerClick, Radio, RotateCcw, Search, Server, TriangleAlert, X } from "lucide-react";
+  MousePointerClick, Plug, Radio, RotateCcw, Search, Server, TriangleAlert, X } from "lucide-react";
 import Link from "next/link";
 import { Suspense, useEffect, useMemo, useState, type ReactNode } from "react";
 import { API, useApi } from "@/lib/api";
@@ -15,7 +15,7 @@ import { Drawer, ErrorNote, Loading, ToastProvider } from "@/components/ui";
    chat turn in full, every API call, every page opened and every click. Only the accounts in KB_LOGS_VIEWERS see it;
    anyone else gets "not found". Filters live in the address, so a view can be bookmarked or shared with yourself. */
 
-type Kind = "chat" | "api" | "page" | "click";
+type Kind = "chat" | "api" | "page" | "click" | "connector";
 type Row = { id: number; at: string; kind: Kind; user_id: number | null; user: string; session: string; path: string; method: string;
   status: number | null; ms: number | null; project_id: number | null; project: string; chat_id: number | null; summary: string; preview?: string; error?: string };
 type Full = Row & { detail: Record<string, unknown>; ip: string; agent: string };
@@ -27,6 +27,7 @@ const KIND: Record<Kind, { label: string; icon: typeof MessageSquare; cls: strin
   api: { label: "API calls", icon: Server, cls: "bg-sky-50 text-sky-700 ring-sky-200" },
   page: { label: "Page views", icon: Globe, cls: "bg-emerald-50 text-emerald-700 ring-emerald-200" },
   click: { label: "Clicks", icon: MousePointerClick, cls: "bg-amber-50 text-amber-800 ring-amber-200" },
+  connector: { label: "Claude tools", icon: Plug, cls: "bg-orange-50 text-[#b35a3d] ring-orange-200" },
 };
 const RANGES = [["1h", "Last hour"], ["today", "Today"], ["7d", "7 days"], ["30d", "30 days"], ["all", "All time"], ["custom", "Custom"]] as const;
 
@@ -329,6 +330,14 @@ function Detail({ id, onClose, onSession, onChat }: { id: number; onClose: () =>
               {row("Request", <span className="font-mono text-[12.5px]">{r.method} {r.path}</span>)}
               {row("Result", r.status ? <span className={cn("font-semibold", r.status >= 400 ? "text-orange-700" : "text-emerald-700")}>{r.status}</span> : "")}
               {det.body !== undefined && det.body !== null && <div><p className="mb-1.5 text-[11px] font-semibold uppercase tracking-wide text-neutral-500">Request body</p>{json(det.body)}</div>}
+            </section>
+          )}
+          {r.kind === "connector" && (
+            <section className="space-y-3">
+              {row("Tool", <span className="font-mono text-[12.5px]">{String(det.tool ?? r.path)}</span>)}
+              {row("From", String(det.via ?? ""))}
+              <div><p className="mb-1.5 text-[11px] font-semibold uppercase tracking-wide text-neutral-500">What Claude asked for</p>{json(det.arguments ?? {})}</div>
+              <div><p className="mb-1.5 text-[11px] font-semibold uppercase tracking-wide text-neutral-500">What it got back</p>{json(String(det.result ?? ""))}</div>
             </section>
           )}
           {(r.kind === "click" || r.kind === "page") && (
