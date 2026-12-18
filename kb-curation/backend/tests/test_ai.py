@@ -11,6 +11,7 @@ def test_the_provider_follows_the_setting_and_the_keys(monkeypatch) -> None:
     monkeypatch.setattr(ai, "OPENAI_API_KEY", "o")
     monkeypatch.setattr(ai, "AI_PROVIDER", "anthropic")
     assert ai.provider() == "anthropic" and ai.model() == "claude-opus-5-5" and ai.model("small") == "claude-haiku-5-5"
+    assert ai.model("personal") == "claude-sonnet-5-5"            # Personal KB chats: Sonnet, whatever the main model is
     monkeypatch.setattr(ai, "AI_PROVIDER", "openai")
     assert ai.provider() == "openai" and ai.model("small") == ai.CATEGORIZE_MODEL
     monkeypatch.setattr(ai, "OPENAI_API_KEY", "")                 # the provider asked for has no key: use the one that has

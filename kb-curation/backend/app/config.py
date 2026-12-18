@@ -43,6 +43,8 @@ def kb_doc_url(bot_key: str) -> str:
     return os.getenv("KB_DOC_URL_" + bot_key.upper().replace("-", "_"), "").strip()
 
 PERSONAL_MODEL = os.getenv("KB_PERSONAL_MODEL", "gpt-4.1")              # answers questions in a person's Personal KB
+# Personal KB and Team KB chats on Claude: Sonnet, a step above the Haiku the rest of KB Curation uses (chosen 2026-12-18)
+ANTHROPIC_PERSONAL_MODEL = os.getenv("KB_ANTHROPIC_PERSONAL_MODEL", "claude-sonnet-5-5").strip()
 PERSONAL_EMBED_MODEL = os.getenv("KB_PERSONAL_EMBED_MODEL", "text-embedding-3-small")
 PERSONAL_MAX_FILE_MB = int(os.getenv("KB_PERSONAL_MAX_FILE_MB", "25"))
 
