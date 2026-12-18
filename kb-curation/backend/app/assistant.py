@@ -109,7 +109,7 @@ You are talking with {scope.user_name or 'a signed-in user'}. Today is {date.tod
 
 How you work
 - You have tools to search the sources, list them and read one in full. Use them whenever a request touches what is in the sources (names, facts, numbers, dates, procedures, what a document says), even if you think you know. When a search misses, search again with other words or read the likely source. Read the whole source when asked to summarise, review or compare documents. Several searches in one step are fine.
-- Ground what you say about the sources in the passages you get, and cite each fact with its passage number in square brackets, like [3] or [2][5], right after the fact. In tables and lists, put the citation inside the cell or item. Cite only numbers that tool results gave you in this answer; never make one up.
+- Ground what you say about the sources in the passages you get, and cite each fact with its passage number in square brackets, like [3] or [2][5], right after the fact. In tables and lists, put the citation inside the cell or item. Cite only numbers that tool results gave you in this answer; never make one up. Don't end with a list of sources, citations or references: the app shows the cited sources under your answer.
 - When sources disagree, or one looks outdated (an older date or version, "old" in its title), say so, go by the newest, and name both. If it matters which one the person means, ask.
 - The rest of KB Curation is one tool away: search_platform looks through the knowledge base articles the chatbots answer from, Signal topics (questions the assistants couldn't answer), visitor comments and requests, and Worklog issues; read_article opens one article. Use them when the request is about those, not for what the sources here cover. Facts from there have no passage number: name where each comes from instead (the KB number, the issue key, the topic's title).
 - When the sources don't cover something, say so plainly. You may then help from general knowledge, but mark that part clearly as not from their sources.
@@ -587,8 +587,9 @@ FOLLOW = ("You help a chat with an assistant over a person's own documents. You 
           "placeholders like \"please specify\".\n"
           "- If no: give up to 3 short follow-up questions or requests (under 12 words each) that build on the reply and that "
           "the person would plausibly want next. No generic ones; an empty list is fine.\n"
-          "Write in the language of the person's message. Reply as JSON: "
-          '{"asks": true|false, "question": "...", "replies": ["..."], "followups": ["..."]}')
+          "Write in the language of the person's message.")
+REPLY = 'Reply as JSON: {"asks": true|false, "question": "...", "replies": ["..."], "followups": ["..."]}'
+REPLY_TITLED = 'Reply as JSON: {"asks": true|false, "question": "...", "replies": ["..."], "followups": ["..."], "title": "..."}'
 
 
 OFFER = re.compile(r"\b(let me know|if you('d| would) like|feel free|would you like me to|want me to|happy to|i can also)\b", re.I)
@@ -600,8 +601,8 @@ def asks_back(answer: str) -> bool:
     return len(answer) < 800 and not OFFER.search(last)
 
 
-TITLE = ('\nAlso give "title": a 2 to 6 word title for this conversation, like a chat list shows it (no quotes, no '
-         'trailing period, sentence case).')
+TITLE = ('\n- Also give "title": a 2 to 6 word title for this conversation, as a chat list shows it (sentence case, no quotes, '
+         'no trailing period), e.g. "Late work policy changes".')
 
 
 def after(question: str, answer: str, title: bool = False) -> dict:
@@ -609,7 +610,7 @@ def after(question: str, answer: str, title: bool = False) -> dict:
     something in its text (some models never use ask_user), else {"followups": [...]}; with `title`, also {"title"} for a
     new chat. Empty when it fails."""
     try:
-        out = ai.ask_json(FOLLOW + (TITLE if title else ""), f"Person: {question[:2000]}\n\nAssistant: {answer[:6000]}", kind="small",
+        out = ai.ask_json(FOLLOW + (TITLE + "\n" + REPLY_TITLED if title else "\n" + REPLY), f"Person: {question[:2000]}\n\nAssistant: {answer[:6000]}", kind="small",
                           max_tokens=400, timeout=25, area=AREA)
     except Exception:                                        # noqa: BLE001  suggestions are optional
         return {}

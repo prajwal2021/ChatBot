@@ -42,7 +42,7 @@ function Team() {
   const body = useCallback(() => ({ about, chat_id: chatId }), [about, chatId]);
   const onChatSaved = useCallback((c: TeamChat) => { setChat(c); chats.reload(); }, [chats.reload]); // eslint-disable-line react-hooks/exhaustive-deps
   const onError = useCallback((msg: string, q: string) => { toast(msg, true); setQuestion((cur) => cur || q); }, [toast]);
-  const { msgs, setMsgs, busy: asking, send, stop } = useAssistant<TeamChat>({ url: `${T}/chat`, body, onChat: onChatSaved, onError });
+  const { msgs, setMsgs, busy: asking, send, stop, patch } = useAssistant<TeamChat>({ url: `${T}/chat`, body, onChat: onChatSaved, onError });
   useEffect(() => { if (atBottom.current) end.current?.scrollIntoView({ block: "end" }); }, [msgs]);
 
   const loadChat = async (cid: number) => {
@@ -136,7 +136,7 @@ function Team() {
                 </div>
               ) : (
                 <>
-                  <Thread msgs={msgs} busy={asking} onSend={(t, r) => ask(t, r)} onCite={setCite}
+                  <Thread msgs={msgs} busy={asking} onSend={(t, r) => ask(t, r)} onCite={setCite} onPatch={patch}
                     citeExtra={(c) => <span className="text-muted"> · added by {c.by} · {c.project}</span>} />
                   <div ref={end} />
                 </>
