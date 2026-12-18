@@ -720,6 +720,28 @@ def remove_chat(pid: int, cid: int, user: User = Depends(pk_user), db: Session =
     return {"ok": True}
 
 
+class FeedbackIn(BaseModel):
+    rating: Literal["up", "down"] | None     # None takes it back
+    note: str = ""                           # what was wrong, for a thumbs down
+
+
+@router.put("/messages/{mid}/feedback")
+def message_feedback(mid: int, b: FeedbackIn, user: User = Depends(pk_user), db: Session = Depends(get_db)):
+    """Thumbs up or down on an answer in one of your own chats (project or Team KB). Kept in the message's meta."""
+    m = db.get(PkMessage, mid)
+    c = db.get(PkChat, m.chat_id) if m else None
+    if not m or not c or c.user_id != user.id or m.role != "assistant":
+        raise HTTPException(404, "Message not found")
+    meta = dict(m.meta or {})
+    if b.rating is None:
+        meta.pop("feedback", None)
+    else:
+        meta["feedback"] = {"rating": b.rating, "note": b.note.strip()[:2000], "at": now().isoformat()}
+    m.meta = meta
+    db.commit()
+    return {"feedback": meta.get("feedback")}
+
+
 class AskIn(BaseModel):
     question: str
     source_ids: list[int] = []        # empty: every source

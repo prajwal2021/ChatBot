@@ -15,6 +15,7 @@ The reply streams to the browser as server-sent events, one JSON object per even
   done       the saved chat, question and answer                  {"type", "chat", "question", "message"}
   followups  questions the person might ask next                  {"type", "message_id", "questions"}
   ask        the answer asked something in its text: its replies  {"type", "message_id", "ask"}  (instead of followups)
+  title      a new chat got its short AI-written title             {"type", "chat"}
   error      it stopped; nothing was saved                        {"type", "detail"}
 
 Works with Claude and OpenAI, whichever ai.model picks for Personal KB: the loop is the same, only the wire format
@@ -599,19 +600,26 @@ def asks_back(answer: str) -> bool:
     return len(answer) < 800 and not OFFER.search(last)
 
 
-def after(question: str, answer: str) -> dict:
+TITLE = ('\nAlso give "title": a 2 to 6 word title for this conversation, like a chat list shows it (no quotes, no '
+         'trailing period, sentence case).')
+
+
+def after(question: str, answer: str, title: bool = False) -> dict:
     """What to offer under a finished answer: {"ask": {question, options, multiple}} when the answer asked the person
-    something in its text (some models never use ask_user), else {"followups": [...]}. Empty when it fails."""
+    something in its text (some models never use ask_user), else {"followups": [...]}; with `title`, also {"title"} for a
+    new chat. Empty when it fails."""
     try:
-        out = ai.ask_json(FOLLOW, f"Person: {question[:2000]}\n\nAssistant: {answer[:6000]}", kind="small", max_tokens=400, timeout=25, area=AREA)
+        out = ai.ask_json(FOLLOW + (TITLE if title else ""), f"Person: {question[:2000]}\n\nAssistant: {answer[:6000]}", kind="small",
+                          max_tokens=400, timeout=25, area=AREA)
     except Exception:                                        # noqa: BLE001  suggestions are optional
         return {}
     clean = lambda xs, n: [str(x).strip()[:200] for x in xs if isinstance(x, str) and str(x).strip()][:n] if isinstance(xs, list) else []
+    named = {"title": t} if title and (t := str(out.get("title") or "").strip().strip('"').rstrip(".")[:80]) else {}
     replies = clean(out.get("replies"), 5)
     if out.get("asks") is True and len(replies) >= 2 and asks_back(answer):    # not always with a "?"; the small model over-calls it
-        return {"ask": {"question": str(out.get("question") or "").strip()[:1000], "options": replies, "multiple": False}}
+        return {"ask": {"question": str(out.get("question") or "").strip()[:1000], "options": replies, "multiple": False}, **named}
     qs = clean(out.get("followups"), 3)
-    return {"followups": qs} if qs else {}
+    return ({"followups": qs} if qs else {}) | named
 
 
 # ── streaming endpoints ───────────────────────────────────────────────────────
@@ -646,6 +654,7 @@ def stream(plan: Plan) -> StreamingResponse:
                     result = ev
                 else:
                     yield sse(ev)
+            fresh = c is None
             if c is None:
                 c = PkChat(**plan.new_chat, title=plan.question[:80])
                 db.add(c)
@@ -661,8 +670,14 @@ def stream(plan: Plan) -> StreamingResponse:
             c.updated_at = now()
             db.commit()
             yield sse({"type": "done", "chat": plan.chat_dict(db, c), "question": pk.message_dict(asked), "message": pk.message_dict(reply)})
-            if not result["ask"] and ai.provider(AREA):
-                extra = after(plan.question, result["text"])
+            if (not result["ask"] or fresh) and ai.provider(AREA):
+                extra = after(plan.question, result["text"], title=fresh)
+                if result["ask"]:                              # it asked with ask_user already: only the new chat's title
+                    extra = {k: v for k, v in extra.items() if k == "title"}
+                if (t := extra.pop("title", None)):
+                    c.title = t
+                    db.commit()
+                    yield sse({"type": "title", "chat": plan.chat_dict(db, c)})
                 if extra:
                     reply.meta = {**meta, **extra}
                     db.commit()
