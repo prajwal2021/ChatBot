@@ -8,7 +8,8 @@ import { Avatar, Badge, Button, Drawer, ErrorNote, inputCls, Label, Loading, Mod
 import { ago, cn } from "@/lib/utils";
 import { Bar, PK_OFF, type Me } from "../bar";
 import { TeamPicker, type Member, type Project } from "../team";
-import { Composer, Starters, Thread, useAssistant, type Msg } from "../assistant";
+import { Composer, Starters, Thread, useAssistant, type Mention, type Msg } from "../assistant";
+import type { Cite } from "../answer";
 
 /* Inside one Personal KB project: its files and notes, and chats that answer from them. What shows depends on your
    role: the owner does everything, a member what their two switches allow, a visitor (public project) reads and asks. */
@@ -50,6 +51,8 @@ function Personal() {
   const [histTab, setHistTab] = useState<"mine" | "team">("mine");
   const [panel, setPanel] = useState<"team" | "settings" | null>(null);
   const [drag, setDrag] = useState(false);
+  const [cite, setCite] = useState<Cite | null>(null);               // a cited passage open beside the chat
+  const [scope, setScope] = useState<Mention[]>([]);                 // @sources for the next message only
   const file = useRef<HTMLInputElement>(null);
   const end = useRef<HTMLDivElement>(null);
 
@@ -85,11 +88,13 @@ function Personal() {
   // the chat: an assistant that searches, reads and asks back, streamed (../assistant.tsx, backend app/assistant.py)
   const chatId = chat?.id ?? null;
   const pickedKey = picked.length === ready.length ? "" : picked.map((s) => s.id).join(",");   // empty: every source
-  const body = useCallback(() => ({ chat_id: chatId, source_ids: pickedKey ? pickedKey.split(",").map(Number) : [] }), [chatId, pickedKey]);
+  const scopeKey = scope.map((x) => x.id).join(",");
+  const body = useCallback(() => ({ chat_id: chatId, source_ids: scopeKey ? scopeKey.split(",").map(Number) : pickedKey ? pickedKey.split(",").map(Number) : [] }),
+    [chatId, pickedKey, scopeKey]);
   const onChatSaved = useCallback((c: Chat) => { setChat(c); chats.reload(); teamChats.reload(); }, [chats.reload, teamChats.reload]); // eslint-disable-line react-hooks/exhaustive-deps
   const onNote = useCallback((n: { id: number; title: string }) => { toast(`Saved the note “${n.title}”.`); list.reload(); project.reload(); }, [toast, list.reload, project.reload]); // eslint-disable-line react-hooks/exhaustive-deps
   const onError = useCallback((msg: string, q: string) => { toast(msg, true); setQuestion((cur) => cur || q); }, [toast]);
-  const { msgs, setMsgs, busy: asking, send, stop } = useAssistant<Chat>({ url: `${base}/chat`, body, onChat: onChatSaved, onNote, onError });
+  const { msgs, setMsgs, busy: asking, send, stop, patch } = useAssistant<Chat>({ url: `${base}/chat`, body, onChat: onChatSaved, onNote, onError });
   const atBottom = useRef(true);
   const scroller = useRef<HTMLDivElement>(null);
   useEffect(() => { if (atBottom.current) end.current?.scrollIntoView({ block: "end" }); }, [msgs]);
@@ -124,7 +129,7 @@ function Personal() {
       setChat(c); setMsgs(c.messages); setHistory(false);
     } catch (e) { toast((e as Error).message, true); }
   };
-  const newChat = () => { if (asking || !show(null)) return; setChat(null); setMsgs([]); setHistory(false); };
+  const newChat = () => { if (asking || !show(null)) return; setChat(null); setMsgs([]); setHistory(false); setCite(null); setScope([]); };
   const dropChat = async (cid: number) => {
     if (!window.confirm("Delete this chat? This cannot be undone.")) return;
     try { await api(`${base}/chats/${cid}`, { method: "DELETE" }); if (cid === chat?.id) newChat(); chats.reload(); teamChats.reload(); } catch (e) { toast((e as Error).message, true); }
@@ -133,11 +138,12 @@ function Personal() {
   const ask = (text?: string, replaceFrom?: number) => {
     const q = (text ?? question).trim();
     if (!q || asking || readOnly) return;
-    if (ready.length && !picked.length) { toast("Tick at least one source to answer from.", true); return; }
+    if (ready.length && !picked.length && !scope.length) { toast("Tick at least one source to answer from.", true); return; }
     if (!show(null)) return;
     if (text === undefined) setQuestion("");
     atBottom.current = true;
     send(q, replaceFrom);
+    setScope([]);                                                    // @sources were for that message only
   };
   const saveAsNote = async (m: Msg) => {
     const i = msgs.findIndex((x) => x.id === m.id);
@@ -196,9 +202,10 @@ function Personal() {
       {visitor && <p className="mx-4 mt-3 flex items-center gap-2 rounded-[10px] border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900"><Eye className="size-3.5 shrink-0" /> You&apos;re viewing a public KB. You can read files and ask questions; your chats are private to you.</p>}
       <input ref={file} type="file" multiple className="hidden" accept={list.data?.types.join(",")} onChange={(e) => e.target.files?.length && upload(e.target.files)} />
 
-      <div className="grid min-h-0 flex-1 grid-cols-[360px_minmax(0,1fr)] gap-4 p-4">
+      {/* while a cited passage is open beside the chat, the sources list steps aside to give them room */}
+      <div className={cn("grid min-h-0 flex-1 gap-4 p-4", cite && !open ? "grid-cols-[minmax(0,1fr)]" : "grid-cols-[360px_minmax(0,1fr)]")}>
         {/* sources */}
-        <section className="flex min-h-0 flex-col overflow-hidden rounded-2xl border border-line bg-white">
+        <section className={cn("flex min-h-0 flex-col overflow-hidden rounded-2xl border border-line bg-white", cite && !open && "hidden")}>
           <div className="border-b border-line p-4">
             <div className="flex items-center justify-between">
               <h2 className="text-sm font-semibold">Sources</h2>
@@ -272,7 +279,8 @@ function Personal() {
               onGone={() => { dirty.current = false; setOpen(null); list.reload(); project.reload(); }} />
           )}
           {/* the chat stays mounted behind an open source, so it is where you left it when you come back */}
-          <div className={cn("flex min-h-0 flex-1 flex-col", open && "hidden")}>
+          <div className={cn("flex min-h-0 flex-1", open && "hidden")}>
+          <div className="flex min-h-0 min-w-0 flex-1 flex-col">
               <div className="flex items-center gap-2 border-b border-line px-5 py-3">
                 <h2 className="min-w-0 flex-1 truncate text-sm font-semibold">{chat ? chat.title : "Assistant"}</h2>
                 <Button size="sm" disabled={asking} onClick={() => setHistory((h) => !h)}><History className="size-3.5" /> Chats{chats.data?.length ? ` (${chats.data.length})` : ""}</Button>
@@ -313,8 +321,8 @@ function Personal() {
                   </div>
                 ) : (
                   <>
-                    <Thread msgs={msgs} busy={asking} readOnly={readOnly} onSend={(t, r) => ask(t, r)} onCite={(c) => setOpen({ id: c.source_id, snippet: c.snippet })}
-                      onSaveNote={p.can_upload ? saveAsNote : undefined} />
+                    <Thread msgs={msgs} busy={asking} readOnly={readOnly} onSend={(t, r) => ask(t, r)} onCite={setCite}
+                      onSaveNote={p.can_upload ? saveAsNote : undefined} onPatch={patch} />
                     <div ref={end} />
                   </>
                 )}
@@ -328,12 +336,15 @@ function Personal() {
                     </p>
                   ) : (
                     <Composer value={question} onChange={setQuestion} onSend={() => ask()} onStop={stop} busy={asking}
+                      sources={ready.map((x) => ({ id: x.id, title: x.title }))} scope={scope} onScope={setScope}
                       placeholder={ready.length ? "Ask, or tell it what to do with these sources" : "Message the assistant"}
                       onAttach={p.can_upload ? () => file.current?.click() : undefined} attachBusy={uploading > 0}
                       footer={!ready.length ? "No source is ready yet" : picked.length === ready.length ? `Using all ${ready.length} ${ready.length === 1 ? "source" : "sources"}` : `Using ${picked.length} of ${ready.length}: ${picked.slice(0, 3).map((s) => s.title).join(", ")}${picked.length > 3 ? "…" : ""}`} />
                   )}
                 </div>
               </div>
+          </div>
+          {cite && <CitePanel base={base} cite={cite} onClose={() => setCite(null)} onOpen={() => { setCite(null); show({ id: cite.source_id, snippet: cite.snippet }); }} />}
           </div>
         </section>
       </div>
@@ -468,6 +479,49 @@ function Answer({ text, cites, onCite }: { text: string; cites: Cite[]; onCite: 
   );
 }
 */
+
+/** A cited passage beside the chat, as Claude opens citations: the source with the passage highlighted and scrolled
+ *  to, without leaving the conversation. */
+function CitePanel({ base, cite, onClose, onOpen }: { base: string; cite: Cite; onClose: () => void; onOpen: () => void }) {
+  const q = useApi<Source>(`${base}/sources/${cite.source_id}`);
+  const s = q.data;
+  const mark = useRef<HTMLElement>(null);
+  useEffect(() => { mark.current?.scrollIntoView({ block: "center", behavior: "smooth" }); }, [s?.id, cite.snippet]);
+  useEffect(() => {
+    const k = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
+    window.addEventListener("keydown", k);
+    return () => window.removeEventListener("keydown", k);
+  }, [onClose]);
+  const body = s?.text ?? "";
+  const at = body ? body.indexOf(cite.snippet.slice(0, 160)) : -1;
+  return (
+    <aside aria-label={`Source ${cite.n}: ${cite.title}`} className="slidein flex w-[min(440px,48%)] shrink-0 flex-col border-l border-line bg-white">
+      <div className="flex items-start gap-2.5 border-b border-line px-4 py-3">
+        <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-blue-50 text-blue-600"><FileText className="size-4" /></span>
+        <div className="min-w-0 flex-1">
+          <p className="flex items-center gap-1.5 text-[13.5px] font-semibold"><span className="grid h-[18px] min-w-[18px] place-items-center rounded-md bg-ink px-1 text-[10.5px] text-white">{cite.n}</span><span className="truncate">{cite.title}</span></p>
+          <p className="mt-0.5 truncate text-xs text-muted">{s ? `${kindOf(s)} · added by ${s.mine ? "you" : s.added_by} · ${ago(s.updated_at)}` : cite.by ? `added by ${cite.by}` : "\u00a0"}</p>
+        </div>
+        <button onClick={onClose} aria-label="Close source" className="rounded-lg p-1.5 text-neutral-400 hover:bg-neutral-100 hover:text-ink"><X className="size-4" /></button>
+      </div>
+      <div className="border-b border-line bg-amber-50/60 px-4 py-3">
+        <p className="mb-1 text-[11px] font-semibold uppercase tracking-wide text-amber-800">Cited passage</p>
+        <p className="line-clamp-6 text-[13px] leading-relaxed text-neutral-800">{cite.snippet}</p>
+      </div>
+      <div className="scroll-thin min-h-0 flex-1 overflow-y-auto px-5 py-4">
+        {q.error && !s ? <ErrorNote>{q.error}</ErrorNote> : !s ? <Loading /> : !body ? <p className="text-sm text-muted">Nothing to show.</p> : (
+          <pre className="whitespace-pre-wrap break-words font-sans text-[13px] leading-relaxed text-neutral-600">
+            {at >= 0 ? <>{body.slice(0, at)}<mark ref={mark} className="rounded bg-yellow-200 px-0.5 text-ink">{body.slice(at, at + cite.snippet.length)}</mark>{body.slice(at + cite.snippet.length)}</> : body}
+          </pre>
+        )}
+      </div>
+      <div className="flex items-center gap-2 border-t border-line px-4 py-2.5">
+        <Button size="sm" onClick={onOpen}><FileText className="size-3.5" /> Open full source</Button>
+        {s?.kind === "file" && <a href={`${API}${base}/sources/${s.id}/file`}><Button size="sm"><Download className="size-3.5" /> Original</Button></a>}
+      </div>
+    </aside>
+  );
+}
 
 function SourceView({ base, id, snippet, canEdit, onClose, onSaved, onGone, onDirty }: { base: string; id: number | null; snippet?: string; canEdit: (s: Source) => boolean; onClose: () => void; onSaved: (s: Source) => void; onGone: () => void; onDirty: (dirty: boolean) => void }) {
   const toast = useToast();

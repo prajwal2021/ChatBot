@@ -25,3 +25,21 @@ button:disabled { cursor: not-allowed; }
 .slidein { animation: slidein .2s ease-out; }
 @keyframes stripes { to { background-position: 28px 0; } }
 .progress-live { background-image: linear-gradient(45deg, rgba(255,255,255,.25) 25%, transparent 25%, transparent 50%, rgba(255,255,255,.25) 50%, rgba(255,255,255,.25) 75%, transparent 75%); background-size: 28px 28px; animation: stripes .8s linear infinite; }
+
+/* Personal KB chat (components/chat/markdown.tsx, app/personal/assistant.tsx) */
+/* the label of the step that is running: a soft light passing over the text, as Claude shows work in progress */
+.shimmer {
+  background: linear-gradient(90deg, #8a8a8a 0%, #8a8a8a 40%, #0a0a0a 50%, #8a8a8a 60%, #8a8a8a 100%);
+  background-size: 200% 100%;
+  -webkit-background-clip: text; background-clip: text; color: transparent;
+  animation: shimmer 1.6s linear infinite;
+}
+@keyframes shimmer { from { background-position: 100% 0; } to { background-position: -100% 0; } }
+/* a caret after the last word while the answer is still being written */
+.rich-streaming > :last-child::after {
+  content: ""; display: inline-block; width: 0.5em; height: 1.05em; margin-left: 2px; vertical-align: -0.15em;
+  border-radius: 2px; background: #a3a3a3; animation: caret 1s steps(2, start) infinite;
+}
+@keyframes caret { to { visibility: hidden; } }
+.rich .katex-display { margin: 1rem 0; overflow-x: auto; overflow-y: hidden; padding: 0.25rem 0; }
+@media (prefers-reduced-motion: reduce) { .shimmer, .rich-streaming > :last-child::after { animation: none; } }

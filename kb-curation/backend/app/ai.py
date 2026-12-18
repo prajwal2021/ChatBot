@@ -20,7 +20,8 @@ import httpx
 from . import ai_routing
 from .ai_usage import record as record_usage
 
-from .config import (AI_PROVIDER, ANTHROPIC_API_KEY, ANTHROPIC_EFFORT, ANTHROPIC_MODEL, ANTHROPIC_SMALL_MODEL, CATEGORIZE_MODEL, OPENAI_API_KEY,
+from .config import (AI_PROVIDER, ANTHROPIC_API_KEY, ANTHROPIC_EFFORT, ANTHROPIC_MODEL, ANTHROPIC_PERSONAL_MODEL, ANTHROPIC_SMALL_MODEL,
+                     CATEGORIZE_MODEL, OPENAI_API_KEY,
                      PERSONAL_MODEL, SN_MODEL)
 
 
@@ -81,7 +82,7 @@ def model(kind: str = "main", area: str | None = None) -> str:
     if routed:
         return routed["small"] if kind == "small" else routed["main"]
     if provider(area) == "anthropic":
-        return ANTHROPIC_SMALL_MODEL if kind == "small" else ANTHROPIC_MODEL
+        return {"small": ANTHROPIC_SMALL_MODEL, "personal": ANTHROPIC_PERSONAL_MODEL or ANTHROPIC_MODEL}.get(kind, ANTHROPIC_MODEL)
     return {"small": CATEGORIZE_MODEL, "personal": PERSONAL_MODEL}.get(kind, SN_MODEL)
 
 

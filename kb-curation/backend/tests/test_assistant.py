@@ -77,8 +77,8 @@ def test_assistant_chat(env, monkeypatch, tmp_path) -> None:
     monkeypatch.setattr(pk, "embed", lambda texts: [np.asarray([1.0, ("leave" in t.lower()) + 0.1], dtype=np.float32) for t in texts])
     monkeypatch.setattr(ai, "provider", lambda area=None: "openai")
     monkeypatch.setattr(ai, "model", lambda kind="main", area=None: "gpt-test")
-    monkeypatch.setattr(asst, "after", lambda q, a: {"ask": {"question": "Which dates?", "options": ["Next week", "In June"], "multiple": False}}
-                        if a.endswith("?") else {"followups": ["What about part-time staff?"]})
+    monkeypatch.setattr(asst, "after", lambda q, a, title=False: ({"ask": {"question": "Which dates?", "options": ["Next week", "In June"], "multiple": False}}
+                        if a.endswith("?") else {"followups": ["What about part-time staff?"]}) | ({"title": "Staff leave days"} if title else {}))
     c = TestClient(app)
 
     def chat(path, body):
@@ -100,7 +100,8 @@ def test_assistant_chat(env, monkeypatch, tmp_path) -> None:
         monkeypatch.setattr(asst, "_openai_results", results)
         evs = chat(f"{P}/chat", {"question": "How much leave do staff get?"})
         kinds = [e["type"] for e in evs]
-        assert kinds[:4] == ["step", "step", "step", "step"] and "text" in kinds and kinds[-2:] == ["done", "followups"]
+        assert kinds[:4] == ["step", "step", "step", "step"] and "text" in kinds and kinds[-3:] == ["done", "title", "followups"]
+        assert next(e for e in evs if e["type"] == "title")["chat"]["title"] == "Staff leave days"     # a new chat gets a short title
         assert evs[0] == {"type": "step", "id": "s1", "tool": "search_sources", "label": "Searching for “leave days”", "status": "running"}
         assert evs[3]["label"] == "Reading “Leave policy”" and evs[3]["status"] == "done" and evs[3]["detail"].startswith("passages 1–")
         assert "".join(e["delta"] for e in evs if e["type"] == "text") == "Staff get **12 days** [1]. Not real [9]."
@@ -122,7 +123,7 @@ def test_assistant_chat(env, monkeypatch, tmp_path) -> None:
         evs = chat(f"{P}/chat", {"question": "And the other group?", "chat_id": cid})
         m = next(e for e in evs if e["type"] == "done")["message"]
         assert m["content"] == "Staff or faculty?" and m["meta"]["ask"] == {"question": "Staff or faculty?", "options": ["Staff", "Faculty"], "multiple": False}
-        assert "followups" not in [e["type"] for e in evs]
+        assert "followups" not in [e["type"] for e in evs] and "title" not in [e["type"] for e in evs]   # not a new chat: title kept
         assert [x["role"] for x in seen[0]["msgs"]] == ["user", "assistant", "user"]                    # the chat so far went along
 
         # 2b. it asked in its text instead of with the tool: its likely replies come as buttons
@@ -150,6 +151,14 @@ def test_assistant_chat(env, monkeypatch, tmp_path) -> None:
         assert [x["role"] for x in seen[0]["msgs"]] == ["user", "assistant", "user"]
         assert c.post(f"{P}/chat", json={"question": "x", "chat_id": cid, "replace_from": after[1]["id"]}).status_code == 400   # not a question
 
+        # 4b. thumbs up or down on your own answer, kept in its meta; taken back with null
+        mid = after[-1]["id"]
+        r = c.put(f"/api/personal/messages/{mid}/feedback", json={"rating": "down", "note": "Wrong year"})
+        assert r.status_code == 200 and r.json()["feedback"]["rating"] == "down"
+        assert c.get(f"{P}/chats/{cid}").json()["messages"][-1]["meta"]["feedback"]["note"] == "Wrong year"
+        assert c.put(f"/api/personal/messages/{mid}/feedback", json={"rating": None}).json() == {"feedback": None}
+        assert c.put(f"/api/personal/messages/{after[-2]['id']}/feedback", json={"rating": "up"}).status_code == 404   # a question, not an answer
+
         # 5. a member without Add files can't have notes saved; someone else's chat can't be continued
         who["u"] = lee
         step, seen = script(("Hi.", []))
@@ -158,6 +167,7 @@ def test_assistant_chat(env, monkeypatch, tmp_path) -> None:
         assert "save_note" not in seen[0]["names"]
         assert c.post(f"{P}/chat", json={"question": "x", "chat_id": cid}).status_code == 404
         assert c.post(f"{P}/chat", json={"question": "  "}).status_code == 400
+        assert c.put(f"/api/personal/messages/{mid}/feedback", json={"rating": "up"}).status_code == 404       # Pat's answer, not Lee's
 
         # 6. a failure from the AI is reported in the stream, and nothing is saved
         def broken(*a):
@@ -274,5 +284,7 @@ def test_after_answer(monkeypatch) -> None:
     assert "ask" not in asst.after("Draft it", "Hi Sam, I'd like Dec 1-5 off.\n\nLet me know if you'd like any changes!")   # an offer, not a question
     reply.update(asks=False, followups=[])
     assert asst.after("q", "a") == {}
+    reply.update(title='"Leave request dates."')
+    assert asst.after("q", "a", title=True) == {"title": "Leave request dates"} and asst.after("q", "a") == {}   # only when asked for
     monkeypatch.setattr(ai, "ask_json", lambda *a, **k: (_ for _ in ()).throw(ai.AIError("down")))
     assert asst.after("q", "a") == {}
