@@ -78,3 +78,26 @@ class TraceExportFeedbackTests(unittest.TestCase):
                 traces = trace_export._read_traces("k12", "2026-12-14")
         self.assertIsNone(traces[0].get("feedback"))
         self.assertEqual(traces[1]["feedback"], "thumbs_down")
+
+    def test_trace_export_serves_chatbots_added_later(self):
+        """A chatbot added from KB Curation is readable while it exists, and after it is removed while its traces
+        are still here; anything else (unknown, or a path) is refused."""
+        import tempfile
+        from pathlib import Path
+        from unittest.mock import patch
+
+        from fastapi import HTTPException
+
+        import trace_export
+        from agents_config import AGENTS
+
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            (root / "old-bot").mkdir()
+            with patch.object(trace_export, "TRACE_DIR", root), patch.dict(AGENTS, {"career-learning-academy": {"dynamic": True}}):
+                self.assertEqual(trace_export._validated_agent("k12"), "k12")
+                self.assertEqual(trace_export._validated_agent("career-learning-academy"), "career-learning-academy")
+                self.assertEqual(trace_export._validated_agent("old-bot"), "old-bot")
+                for bad in ("nobody", "../logs", "Old-Bot", ""):
+                    with self.assertRaises(HTTPException):
+                        trace_export._validated_agent(bad)

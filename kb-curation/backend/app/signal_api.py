@@ -45,13 +45,24 @@ _state = {"last_run": None, "last_error": None, "running": False}
 
 # ── which knowledge base an agent answers from ─────────────────────────────────
 
-def kb_key_for(agent: str) -> str | None:
+def _flat(s: str) -> str:
+    return re.sub(r"[^a-z0-9]", "", (s or "").lower())
+
+
+def kb_key_for(agent: str, kbs: dict[str, str] | None = None) -> str | None:
     """The KB Curation chatbot key an AgentScope agent answers from: the chatbots by their id, the phone agents by
-    name ("TTU K-12", "Ava - TTU Online"). Graduate, 10K and Career Learning Academy have no KB here (None)."""
+    name ("TTU K-12", "Ava - TTU Online"). kbs ({key: name}, the knowledge bases here) also finds the ones added
+    later, such as Career Learning Academy, by key or name. Graduate and 10K have no KB here (None)."""
     a = (agent or "").lower()
-    if a in ("k12", "ttu-online", "lms"):
+    if a in ("k12", "ttu-online", "lms") or (kbs and a in kbs):
         return a
-    flat = re.sub(r"[^a-z0-9]", "", a)
+    flat = _flat(a)
+    # a knowledge base's own key or name inside the agent's name, the longest first ("Ava - Career Learning Academy")
+    names = sorted(((_flat(n), k) for k, n in (kbs or {}).items() for n in (k, n or "")), key=lambda x: -len(x[0]))
+    for n, k in names:
+        if len(n) >= 6 and n in flat:
+            return k
+
     if "k12" in flat:
         return "k12"
     if "online" in flat:
@@ -107,16 +118,19 @@ def pull(db: Session, feed: list[dict] | None = None) -> dict:
     """Copy the feed in: new items added, re-evaluated ones updated, and ones AgentScope no longer flags removed
     (unless they belong to a filed topic, whose record stays)."""
     feed = fetch_feed() if feed is None else feed
-    bots = {b.key: b.id for b in db.scalars(select(Chatbot))}
+    all_bots = list(db.scalars(select(Chatbot)))
+    bots = {b.key: b.id for b in all_bots}
+    kbs = {b.key: b.name for b in all_bots}
     run = (db.scalar(select(func.max(SignalItem.seen_run))) or 0) + 1      # this pull's number
     existing = {i.ext_id: i for i in db.scalars(select(SignalItem))}
+    filed_before = set(db.scalars(select(SignalTopic.id).where(SignalTopic.status == "filed")))   # an issue tracks them: left as they are
     added = updated = 0
     for f in feed:
         ext = str(f.get("id") or "")
         if not ext or not (f.get("question") or "").strip() or is_chatter(f.get("question") or ""):
             continue                       # left out, so an item already here for it is removed below
         values = dict(trace_id=str(f.get("trace_id") or "")[:160], source=str(f.get("source") or "")[:20],
-                      agent=str(f.get("agent") or "")[:120], chatbot_id=bots.get(kb_key_for(f.get("agent") or "")),
+                      agent=str(f.get("agent") or "")[:120], chatbot_id=bots.get(kb_key_for(f.get("agent") or "", kbs)),
                       asked_at=_parse_ts(f.get("asked_at")), question=f.get("question") or "", answer=f.get("answer") or "",
                       failure_type=str(f.get("failure_type") or "")[:30], root_cause=f.get("root_cause") or "",
                       suggested_answer=f.get("suggested_answer") or "", seen_run=run)
@@ -127,6 +141,8 @@ def pull(db: Session, feed: list[dict] | None = None) -> dict:
         else:
             if item.question != values["question"]:
                 item.embedding, item.topic_id = None, (item.topic_id if item.pinned else None)
+            elif item.chatbot_id != values["chatbot_id"] and not item.pinned and item.topic_id not in filed_before:
+                item.topic_id = None             # now known to answer from another KB: grouped again with that KB's topics
             for k, v in values.items():
                 setattr(item, k, v)
             updated += 1

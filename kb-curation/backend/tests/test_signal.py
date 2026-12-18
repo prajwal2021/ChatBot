@@ -143,6 +143,39 @@ def test_kb_for_agent():
     from app.signal_api import kb_key_for
     assert [kb_key_for(a) for a in ("k12", "TTU K-12", "Ava - TTU Online", "lms", "TTU Graduate", "CLA")] == \
         ["k12", "k12", "ttu-online", "lms", None, None]
+    # knowledge bases added later are found by their key or name
+    kbs = {"k12": "TTU K-12", "ttu-online": "TTU Online", "lms": "Learning Management System",
+           "career-learning-academy": "Career Learning Academy"}
+    assert [kb_key_for(a, kbs) for a in ("career-learning-academy", "Ava - Career Learning Academy", "Ava - TTU Online",
+                                         "TTU K-12", "TTU Graduate", "CLA")] == \
+        ["career-learning-academy", "career-learning-academy", "ttu-online", "k12", None, None]
+
+
+def test_new_kb_takes_its_agents_questions(sig):
+    """A knowledge base added later (Career Learning Academy) gets its phone agent's questions on the next pull,
+    regrouped with its own topics; a question in a topic an issue tracks stays where it is."""
+    from app.models import Chatbot
+    from app.signal_models import SignalItem, SignalTopic
+    c, s, signal_api, *_ = sig
+    feed = _feed(("Ava - Career Learning Academy", "How do I log in to the course portal?", "kb_gap"),
+                 ("Ava - Career Learning Academy", "Who teaches welding?", "kb_gap"))
+    signal_api.pull(s, feed)
+    signal_api.cluster(s)
+    items = list(s.query(SignalItem).order_by(SignalItem.ext_id))
+    assert [i.chatbot_id for i in items] == [None, None]
+    filed = s.get(SignalTopic, items[1].topic_id)
+    filed.status = "filed"
+    s.commit()
+
+    cla = Chatbot(key="career-learning-academy", name="Career Learning Academy", description="")
+    s.add(cla)
+    s.commit()
+    assert signal_api.pull(s, feed)["updated"] == 2
+    signal_api.cluster(s)
+    first, second = list(s.query(SignalItem).order_by(SignalItem.ext_id))
+    assert first.chatbot_id == second.chatbot_id == cla.id
+    assert s.get(SignalTopic, first.topic_id).chatbot_id == cla.id      # regrouped under the new KB
+    assert second.topic_id == filed.id                                  # tracked by an issue: left alone
 
 
 def test_chatter_is_not_a_signal_item(sig):
