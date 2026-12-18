@@ -379,7 +379,7 @@ def chatbots(user: User = Depends(current_user), db: Session = Depends(get_db)):
     return out
 
 
-PAGE_NAMES = {"login", "map", "search", "personal", "work", "orbit", "settings", "support"}
+PAGE_NAMES = {"login", "map", "search", "personal", "work", "orbit", "settings", "support", "products"}
 
 
 @api.post("/api/chatbots")
