@@ -16,6 +16,7 @@ import shutil
 import subprocess
 import threading
 import time
+from datetime import timedelta
 import zipfile
 from collections import Counter
 from dataclasses import dataclass
@@ -30,7 +31,7 @@ from pydantic import BaseModel
 from sqlalchemy import and_, delete, func, or_, select
 from sqlalchemy.orm import Session
 
-from . import ai
+from . import ai, pk_sources
 from .config import DATA_DIR, OPENAI_API_KEY, PERSONAL_EMBED_MODEL, PERSONAL_MAX_FILE_MB
 from .db import SessionLocal, get_db
 from .models import PkChat, PkChunk, PkMember, PkMessage, PkProject, PkSource, User, now
@@ -44,7 +45,8 @@ CHUNK, OVERLAP = 1100, 150
 TOP_K = 8
 MAX_UNZIPPED = 150 * 1024 * 1024  # one part of a .pptx or .xlsx, unpacked: beyond this it is refused, not read
 TEXT_TYPES = {".txt", ".md", ".markdown", ".csv", ".tsv", ".json", ".log", ".rtf", ".xml", ".yaml", ".yml"}
-TYPES = {".pdf", ".docx", ".pptx", ".xlsx", ".html", ".htm"} | TEXT_TYPES
+TYPES = {".pdf", ".docx", ".pptx", ".xlsx", ".html", ".htm"} | TEXT_TYPES | pk_sources.IMAGE_TYPES
+REFRESH_EVERY = timedelta(hours=24)   # web sources are read again this often, and re-indexed only when the page changed
 
 
 class PkError(Exception):
@@ -66,17 +68,33 @@ def _member(z: zipfile.ZipFile, name: str) -> bytes:
     return z.read(name)
 
 
-def read_file(path: Path, name: str) -> str:
-    """The text of an uploaded file. Raises PkError with a sentence the person can act on."""
+def read_file(path: Path, name: str, progress: "pk_sources.Progress | None" = None, used_ocr: list | None = None) -> str:
+    """The text of an uploaded file. Raises PkError with a sentence the person can act on. A scanned PDF or a picture
+    is read with OCR (used_ocr gets True appended)."""
     ext = Path(name).suffix.lower()
     try:
         if ext == ".pdf":
+            if progress:
+                progress("Reading the PDF", 0, 1)
             r = subprocess.run(["pdftotext", "-layout", "-enc", "UTF-8", str(path), "-"], capture_output=True, timeout=180)
             if r.returncode != 0:
                 raise PkError("The PDF could not be read. It may be damaged or password protected.")
             text = r.stdout.decode("utf-8", "replace")
-            if len(text.strip()) < 20:
-                raise PkError("No text was found in the PDF. A scanned PDF has pictures of pages, not text.")
+            pages = max(text.count("\x0c"), 1)
+            if len(text.strip()) < 40 * pages:                # little or no text per page: pictures of pages, read them
+                scanned = pk_sources.ocr_pdf(path, progress)
+                if used_ocr is not None:
+                    used_ocr.append(True)
+                if len(scanned.strip()) < 20:
+                    raise PkError("No text could be read in this PDF, even from the pictures of its pages.")
+                return scanned
+            return text
+        if ext in pk_sources.IMAGE_TYPES:
+            text = pk_sources.ocr_image(path, progress)
+            if used_ocr is not None:
+                used_ocr.append(True)
+            if len(text.strip()) < 3:
+                raise PkError("No text could be read in this picture.")
             return text
         if ext == ".docx":
             from docx import Document
@@ -116,9 +134,43 @@ def read_file(path: Path, name: str) -> str:
             return path.read_bytes().decode("utf-8", "replace")
     except PkError:
         raise
+    except pk_sources.FetchError as e:
+        raise PkError(str(e)) from e
     except Exception as e:                                    # noqa: BLE001  a damaged file of any type
         raise PkError(f"The file could not be read ({type(e).__name__}).") from e
-    raise PkError(f"{ext or 'This type of file'} is not supported. Use PDF, Word, PowerPoint, Excel, HTML or a text file.")
+    raise PkError(f"{ext or 'This type of file'} is not supported. Use PDF, Word, PowerPoint, Excel, HTML, a text file or a picture.")
+
+
+def read_link(db: Session, s: PkSource, progress: "pk_sources.Progress") -> bool:
+    """Read a web source from its link into s.text (and its title, if it had none). False when the page has not changed
+    since the last read, so the passages can stay."""
+    progress("Fetching the page", 0, 1)
+    try:
+        body, ctype, final = pk_sources.fetch(pk_sources.export_url(s.url or ""))
+    except pk_sources.FetchError as e:
+        raise PkError(str(e)) from e
+    ocr: list = []
+    if ctype == "application/pdf" or final.lower().endswith(".pdf") or body[:5] == b"%PDF-":
+        tmp = DATA_DIR / "personal" / "projects" / str(s.project_id) / f"{s.id}.pdf"
+        tmp.parent.mkdir(parents=True, exist_ok=True)
+        tmp.write_bytes(body)
+        s.stored, s.mime = str(tmp.relative_to(DATA_DIR)), "application/pdf"
+        text, title = read_file(tmp, "page.pdf", progress, ocr), ""
+    elif "html" in ctype or body.lstrip()[:15].lower().startswith((b"<!doctype", b"<html")):
+        title, text = pk_sources.page_text(body, final)
+    elif ctype.startswith("text/") or ctype in ("application/json", "application/xml", "text/csv"):
+        title, text = "", body.decode("utf-8", "replace")
+    else:
+        raise PkError(f"That link is a {ctype or 'file'} that can't be read here. Download it and upload the file instead.")
+    text = tidy(text)
+    s.checked_at, s.size, s.ocr = now(), len(body), bool(ocr)
+    if title and (not s.title or s.title == s.url):
+        s.title = title
+    h = pk_sources.text_hash(text)
+    if h == s.content_hash and s.chunks:
+        return False
+    s.text, s.content_hash = text, h
+    return True
 
 
 def tidy(text: str) -> str:
@@ -166,14 +218,16 @@ def embed(texts: list[str]) -> list[np.ndarray] | None:
     return out
 
 
-def index(db: Session, s: PkSource) -> None:
+def index(db: Session, s: PkSource, progress: "pk_sources.Progress | None" = None) -> None:
     """Cut the source's text into passages and store them, replacing what was there."""
     db.execute(delete(PkChunk).where(PkChunk.source_id == s.id))
     pieces = split(s.text)
+    if progress:
+        progress("Indexing passages", 0, len(pieces))
     vecs = embed([f"{s.title}\n{p}" for p in pieces])
     for i, p in enumerate(pieces):
         db.add(PkChunk(source_id=s.id, project_id=s.project_id, user_id=s.user_id, position=i, text=p, embedding=vecs[i].tobytes() if vecs else None))
-    s.chunks, s.embedded, s.status, s.error, s.updated_at = len(pieces), bool(vecs), "ready", None, now()
+    s.chunks, s.embedded, s.status, s.error, s.updated_at, s.progress = len(pieces), bool(vecs), "ready", None, now(), {}
     db.commit()
 
 
@@ -184,23 +238,44 @@ def process(source_id: int) -> None:
         s = db.get(PkSource, source_id)
         if s is None:
             return
+
+        def progress(stage: str, done: int, total: int) -> None:   # shown on the source while it's read ("Reading scanned pages 3 of 12")
+            s.progress = {"stage": stage, "done": done, "total": total}
+            db.commit()
+
         try:
+            changed = True
             if s.kind == "file":
-                s.text = tidy(read_file(DATA_DIR / s.stored, s.filename or s.title))
+                ocr: list = []
+                s.text = tidy(read_file(DATA_DIR / s.stored, s.filename or s.title, progress, ocr))
+                s.ocr = bool(ocr)
+            elif s.kind == "web":
+                changed = read_link(db, s, progress)
             if not s.text.strip():
                 raise PkError("There is no text in it.")
-            index(db, s)
+            if not changed:                                   # the page is as it was: keep the passages
+                s.status, s.error, s.progress = "ready", None, {}
+                db.commit()
+                return
+            index(db, s, progress)
+            if (summary := pk_sources.summarize(s.title, s.text)):
+                s.summary = summary
+                db.commit()
         except PkError as e:
             db.rollback()
             s = db.get(PkSource, source_id)
             if s is not None:
-                s.status, s.error = "error", str(e)
+                s.error, s.progress = str(e), {}
+                if s.kind == "web" and s.chunks:              # a page that was read before keeps working; the error says why it's stale
+                    s.status, s.checked_at = "ready", now()
+                else:
+                    s.status = "error"
                 db.commit()
     except Exception as e:                                    # noqa: BLE001  never leave a source stuck on "indexing"
         db.rollback()
         s = db.get(PkSource, source_id)
         if s is not None:
-            s.status, s.error = "error", f"Indexing stopped ({type(e).__name__})."
+            s.status, s.error, s.progress = "error", f"Indexing stopped ({type(e).__name__}).", {}
             db.commit()
     finally:
         db.close()
@@ -232,11 +307,31 @@ def _worker() -> None:
             pass
 
 
+def refresh_due() -> int:
+    """Queue every web source not read in REFRESH_EVERY. Returns how many."""
+    with SessionLocal() as db:
+        due = list(db.scalars(select(PkSource.id).where(PkSource.kind == "web", PkSource.status != "indexing",
+                                                         or_(PkSource.checked_at.is_(None), PkSource.checked_at < now() - REFRESH_EVERY))))
+    for sid in due:
+        start(sid)
+    return len(due)
+
+
+def _refresher() -> None:
+    while True:
+        time.sleep(3600)
+        try:
+            refresh_due()
+        except Exception:                                     # noqa: BLE001  try again next hour
+            pass
+
+
 def start_background() -> None:
-    """Start the worker, and queue again whatever a restart interrupted."""
+    """Start the worker, queue again whatever a restart interrupted, and keep web sources up to date."""
     with SessionLocal() as db:
         stuck = list(db.scalars(select(PkSource.id).where(PkSource.status == "indexing").order_by(PkSource.id)))
     threading.Thread(target=_worker, daemon=True).start()
+    threading.Thread(target=_refresher, name="pk-web-refresh", daemon=True).start()
     for sid in stuck:
         start(sid)
 
@@ -523,7 +618,8 @@ def people(user: User = Depends(pk_user), db: Session = Depends(get_db)):
 def source_dict(s: PkSource, me: User, by: str, full: bool = False, chars: int | None = None) -> dict:
     d = {"id": s.id, "kind": s.kind, "title": s.title, "filename": s.filename, "size": s.size, "status": s.status, "error": s.error,
          "chars": len(s.text or "") if chars is None else chars, "chunks": s.chunks, "embedded": s.embedded, "created_at": s.created_at,
-         "updated_at": s.updated_at, "added_by": by, "mine": s.user_id == me.id}
+         "updated_at": s.updated_at, "added_by": by, "mine": s.user_id == me.id, "url": s.url, "checked_at": s.checked_at,
+         "summary": s.summary or "", "tags": s.tags or [], "progress": s.progress or {}, "ocr": bool(s.ocr)}
     if full:
         d["text"] = (s.text or "")[:400_000]
         d["cut"] = len(s.text or "") > 400_000
@@ -577,7 +673,7 @@ async def upload(pid: int, request: Request, filename: str, user: User = Depends
     name = Path(filename).name.strip()[:200] or "file"
     ext = Path(name).suffix.lower()
     if ext not in TYPES:
-        raise HTTPException(400, f"{ext or 'This type of file'} is not supported. Use PDF, Word (.docx), PowerPoint (.pptx), Excel (.xlsx), HTML or a text file.")
+        raise HTTPException(400, f"{ext or 'This type of file'} is not supported. Use PDF, Word (.docx), PowerPoint (.pptx), Excel (.xlsx), HTML, a text file or a picture.")
     if (db.scalar(select(func.count()).select_from(PkSource).where(PkSource.project_id == pid)) or 0) >= MAX_SOURCES:
         raise HTTPException(400, f"A project holds up to {MAX_SOURCES} sources. Delete one first.")
     limit, parts, got = PERSONAL_MAX_FILE_MB * 1024 * 1024, [], 0
@@ -600,6 +696,43 @@ async def upload(pid: int, request: Request, filename: str, user: User = Depends
     db.commit()
     start(s.id)
     return source_dict(s, user, user.name)
+
+
+class LinkIn(BaseModel):
+    url: str
+    title: str = ""
+
+
+@router.post("/projects/{pid}/sources/link")
+def add_link(pid: int, b: LinkIn, user: User = Depends(pk_user), db: Session = Depends(get_db)):
+    """A web page (or a PDF on the web, or a Google Doc shared by link): read now, and again every day to keep up."""
+    need_upload(access(db, user, pid))
+    try:
+        url = pk_sources.check_url(b.url)
+    except pk_sources.FetchError as e:
+        raise HTTPException(400, str(e))
+    if db.scalar(select(PkSource.id).where(PkSource.project_id == pid, PkSource.kind == "web", PkSource.url == url)):
+        raise HTTPException(400, "That link is already in this project.")
+    if (db.scalar(select(func.count()).select_from(PkSource).where(PkSource.project_id == pid)) or 0) >= MAX_SOURCES:
+        raise HTTPException(400, f"A project holds up to {MAX_SOURCES} sources. Delete one first.")
+    s = PkSource(project_id=pid, user_id=user.id, kind="web", url=url, title=b.title.strip()[:200] or url, filename=None,
+                 status="indexing", progress={"stage": "Waiting to fetch", "done": 0, "total": 1})
+    db.add(s)
+    db.commit()
+    start(s.id)
+    return source_dict(s, user, user.name)
+
+
+@router.post("/projects/{pid}/sources/{sid}/refresh")
+def refresh_link(pid: int, sid: int, user: User = Depends(pk_user), db: Session = Depends(get_db)):
+    """Read a web source from its link again now (its passages change only if the page did)."""
+    s = editable(db, access(db, user, pid), user, sid)
+    if s.kind != "web":
+        raise HTTPException(400, "Only a web page can be read again from its link.")
+    s.status, s.error, s.progress = "indexing", None, {"stage": "Waiting to fetch", "done": 0, "total": 1}
+    db.commit()
+    start(s.id)
+    return source_dict(s, user, name_of(db, s.user_id))
 
 
 class NoteIn(BaseModel):
@@ -629,12 +762,15 @@ def source(pid: int, sid: int, user: User = Depends(pk_user), db: Session = Depe
 class SourceIn(BaseModel):
     title: str | None = None
     content: str | None = None
+    tags: list[str] | None = None
 
 
 @router.put("/projects/{pid}/sources/{sid}")
 def save_source(pid: int, sid: int, b: SourceIn, user: User = Depends(pk_user), db: Session = Depends(get_db)):
     s = editable(db, access(db, user, pid), user, sid)
     again = False
+    if b.tags is not None:
+        s.tags = list(dict.fromkeys(t.strip()[:40] for t in b.tags if t and t.strip()))[:12]
     if b.title is not None and b.title.strip() and b.title.strip() != s.title:
         s.title, again = b.title.strip()[:200], bool(s.text)
     if b.content is not None:
@@ -643,7 +779,8 @@ def save_source(pid: int, sid: int, b: SourceIn, user: User = Depends(pk_user), 
         text = tidy(b.content)
         if text != s.text:
             s.text, s.size, again = text, len(text.encode()), True
-    s.updated_at = now()
+    if again or b.title is not None:                         # tags alone don't count as a change to the source
+        s.updated_at = now()
     if again:
         if s.text:
             s.status = "indexing"

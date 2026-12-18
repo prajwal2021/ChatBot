@@ -1,5 +1,5 @@
 "use client";
-import { AlertTriangle, ArrowLeft, BookOpenCheck, Check, Download, Eye, FileText, Globe, History, Loader2, Lock, MessageSquare, MessageSquarePlus, NotebookPen, Pencil, RefreshCw, Search, Settings, SlidersHorizontal, Sparkles, Star, Trash2, Upload, Users, X } from "lucide-react";
+import { AlertTriangle, ArrowLeft, BookOpenCheck, Check, Download, ExternalLink, Eye, FileText, Globe, History, Link2, Loader2, Lock, MessageSquare, MessageSquarePlus, NotebookPen, Pencil, Plus, RefreshCw, ScanText, Search, Settings, SlidersHorizontal, Sparkles, Star, Tag, Trash2, Upload, Users, X } from "lucide-react";
 import Link from "next/link";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -17,8 +17,9 @@ import type { Cite } from "../answer";
    role: the owner does everything, a member what their two switches allow, a visitor (public project) reads and asks. */
 
 type Source = {
-  id: number; kind: "file" | "note"; title: string; filename: string | null; size: number; status: "indexing" | "ready" | "error"; error: string | null;
+  id: number; kind: "file" | "note" | "web"; title: string; filename: string | null; size: number; status: "indexing" | "ready" | "error"; error: string | null;
   chars: number; chunks: number; embedded: boolean; updated_at: string; text?: string; cut?: boolean; added_by: string; mine: boolean;
+  url: string | null; checked_at: string | null; summary: string; tags: string[]; progress: { stage?: string; done?: number; total?: number }; ocr: boolean;
 };
 type Sources = { sources: Source[]; ai: boolean; max_file_mb: number; types: string[]; bytes: number };
 // type Cite: moved to ../answer.tsx; type Msg: ../assistant.tsx
@@ -26,7 +27,16 @@ type Chat = { id: number; title: string; updated_at: string; by: string; mine: b
 type Full = Project & { team: (Member & { added_at: string })[] };
 
 const size = (n: number) => (n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixed(0)} KB` : `${(n / 1048576).toFixed(1)} MB`);
-const kindOf = (s: Source) => (s.kind === "note" ? "Note" : (s.filename?.split(".").pop() ?? "file").toUpperCase());
+const kindOf = (s: Source) => (s.kind === "note" ? "Note" : s.kind === "web" ? "Web page" : (s.filename?.split(".").pop() ?? "file").toUpperCase());
+const host = (u: string | null) => { try { return u ? new URL(u).hostname.replace(/^www\./, "") : ""; } catch { return u ?? ""; } };
+/** "Reading scanned pages 3 of 12" while a source is read; "Reading and indexing…" before the first step reports. */
+const stageOf = (s: Source) => s.progress?.stage ? `${s.progress.stage}${s.progress.total && s.progress.total > 1 ? ` ${Math.min((s.progress.done ?? 0) + 1, s.progress.total)} of ${s.progress.total}` : "…"}` : "Reading and indexing…";
+function SourceIcon({ s }: { s: Source }) {
+  if (s.kind === "note") return <NotebookPen className="size-3.5 shrink-0 text-amber-600" />;
+  if (s.kind === "web") return <Globe className="size-3.5 shrink-0 text-emerald-600" />;
+  if (s.ocr) return <ScanText className="size-3.5 shrink-0 text-violet-600" />;
+  return <FileText className="size-3.5 shrink-0 text-blue-600" />;
+}
 const GONE = "That project does not exist.";
 
 export default function ProjectPage() {
@@ -83,7 +93,11 @@ function Personal() {
 
   const ready = all.filter((s) => s.status === "ready" && s.chunks > 0);
   const picked = ready.filter((s) => !off.has(s.id));
-  const shown = all.filter((s) => !find.trim() || `${s.title} ${s.filename ?? ""}`.toLowerCase().includes(find.trim().toLowerCase()));
+  const [tag, setTag] = useState("");                                // only sources with this tag
+  const tagCounts = useMemo(() => { const m = new Map<string, number>(); for (const s of all) for (const t of s.tags ?? []) m.set(t, (m.get(t) ?? 0) + 1); return [...m].sort((a, b) => b[1] - a[1]); }, [all]);
+  const shown = all.filter((s) => (!find.trim() || `${s.title} ${s.filename ?? ""} ${s.url ?? ""} ${(s.tags ?? []).join(" ")}`.toLowerCase().includes(find.trim().toLowerCase()))
+    && (!tag || (s.tags ?? []).includes(tag)));
+  const [linking, setLinking] = useState(false);
   const toggle = (sid: number) => setOff((o) => { const n = new Set(o); if (n.has(sid)) n.delete(sid); else n.add(sid); return n; });
   const readOnly = chat !== null && !chat.mine;
 
@@ -247,15 +261,26 @@ function Personal() {
             </p>
             {p.team_can_ask && <p className="mt-1 flex items-start gap-1.5 text-xs text-muted"><Users className="mt-0.5 size-3 shrink-0" /> The dev team can also ask about this project in Team KB.</p>}
             {p.can_upload ? (
-              <div className="mt-3 grid grid-cols-2 gap-2">
-                <Button variant="primary" busy={uploading > 0} onClick={() => file.current?.click()}><Upload className="size-4" /> Upload files</Button>
-                <Button onClick={() => show("new-note")}><NotebookPen className="size-4" /> New note</Button>
+              <div className="mt-3 grid grid-cols-[1fr_auto_auto] gap-2">
+                <Button variant="primary" busy={uploading > 0} onClick={() => file.current?.click()}><Upload className="size-4" /> Upload</Button>
+                <Button onClick={() => setLinking(true)} title="Add a web page, a PDF on the web or a Google Doc"><Link2 className="size-4" /> Link</Button>
+                <Button onClick={() => show("new-note")} title="Write a note"><NotebookPen className="size-4" /> Note</Button>
               </div>
             ) : !visitor && <p className="mt-3 text-xs text-muted">Only the owner and people with <b>Add files</b> can add here.</p>}
             {all.length > 5 && <div className="relative mt-3">
               <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-neutral-400" />
               <input className={cn(inputCls, "pl-9")} placeholder="Find a source" value={find} onChange={(e) => setFind(e.target.value)} />
             </div>}
+            {!!tagCounts.length && (
+              <div className="mt-2.5 flex flex-wrap gap-1">
+                {tagCounts.slice(0, 12).map(([t, n]) => (
+                  <button key={t} onClick={() => setTag((x) => (x === t ? "" : t))} aria-pressed={tag === t}
+                    className={cn("inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11.5px] font-medium", tag === t ? "border-ink bg-ink text-white" : "border-line bg-white text-neutral-600 hover:border-neutral-400")}>
+                    <Tag className="size-2.5" />{t}<span className={tag === t ? "text-white/70" : "text-neutral-400"}>{n}</span>
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
           {ready.length > 1 && <div className="flex items-center justify-between border-b border-line px-4 py-2 text-xs text-muted">
             <span>Answering from {picked.length} of {ready.length}</span>
@@ -268,7 +293,7 @@ function Personal() {
                 <button onClick={() => file.current?.click()} className="m-2 flex w-[calc(100%-16px)] flex-col items-center rounded-xl border border-dashed border-neutral-300 px-4 py-10 text-center hover:bg-subtle">
                   <Upload className="size-5 text-neutral-400" />
                   <span className="mt-2 text-sm font-medium">Drop files here or choose them</span>
-                  <span className="mt-1 text-xs text-muted">PDF, Word, PowerPoint, Excel, HTML or text, up to {list.data.max_file_mb} MB each</span>
+                  <span className="mt-1 text-xs text-muted">PDF (scans too), Word, PowerPoint, Excel, HTML, text or a picture, up to {list.data.max_file_mb} MB each</span>
                 </button>
               ) : <p className="px-3 py-10 text-center text-sm text-muted">No files yet.</p>
             ) : shown.map((s) => {
@@ -282,14 +307,19 @@ function Personal() {
                   </button>
                   <button className="min-w-0 flex-1 text-left" onClick={() => show({ id: s.id })}>
                     <span className="flex items-center gap-1.5 text-[13px] font-medium">
-                      {s.kind === "note" ? <NotebookPen className="size-3.5 shrink-0 text-amber-600" /> : <FileText className="size-3.5 shrink-0 text-blue-600" />}
+                      <SourceIcon s={s} />
                       <span className="truncate">{s.title}</span>
                     </span>
                     <span className="mt-0.5 flex items-center gap-1.5 text-xs text-muted">
-                      {s.status === "indexing" ? <><Loader2 className="size-3 animate-spin" /> Reading and indexing…</>
-                        : s.status === "error" ? <span className="flex items-center gap-1 text-orange-700"><AlertTriangle className="size-3" /> {s.error}</span>
-                        : <span className="truncate">{kindOf(s)} · {s.kind === "file" ? size(s.size) : `${s.chars.toLocaleString()} characters`} · added by {s.mine ? "you" : s.added_by} · {ago(s.updated_at)}</span>}
+                      {s.status === "indexing" ? <><Loader2 className="size-3 shrink-0 animate-spin" /> <span className="truncate">{stageOf(s)}</span></>
+                        : s.status === "error" ? <span className="flex items-start gap-1 text-orange-700"><AlertTriangle className="mt-px size-3 shrink-0" /> {s.error}</span>
+                        : <span className="truncate">{s.kind === "web" ? `${host(s.url)} · read ${ago(s.checked_at ?? s.updated_at)}` : `${kindOf(s)}${s.ocr ? " (scanned)" : ""} · ${s.kind === "file" ? size(s.size) : `${s.chars.toLocaleString()} characters`}`} · added by {s.mine ? "you" : s.added_by}{s.kind === "web" ? "" : ` · ${ago(s.updated_at)}`}</span>}
                     </span>
+                    {s.status === "indexing" && !!s.progress?.total && s.progress.total > 1 && (
+                      <span className="mt-1 block h-1 overflow-hidden rounded-full bg-neutral-200"><span className="block h-full rounded-full bg-ink transition-all" style={{ width: `${Math.round(100 * (s.progress.done ?? 0) / s.progress.total)}%` }} /></span>
+                    )}
+                    {s.status === "ready" && s.error && <span className="mt-0.5 flex items-start gap-1 text-[11.5px] text-amber-700"><AlertTriangle className="mt-px size-3 shrink-0" /> Couldn&apos;t read it again: {s.error}</span>}
+                    {!!s.tags?.length && <span className="mt-1 flex flex-wrap gap-1">{s.tags.slice(0, 4).map((t) => <span key={t} className="rounded bg-neutral-100 px-1.5 py-px text-[10.5px] text-neutral-600">{t}</span>)}</span>}
                   </button>
                 </div>
               );
@@ -382,6 +412,7 @@ function Personal() {
         </section>
       </div>
       {drag && <div className="pointer-events-none fixed inset-0 z-50 flex items-center justify-center bg-ink/40"><p className="rounded-2xl bg-white px-8 py-6 text-base font-semibold shadow-xl">Drop to add to {p.name}</p></div>}
+      {linking && <AddLink base={base} onClose={() => setLinking(false)} onAdded={() => { setLinking(false); list.reload(); project.reload(); }} />}
       {inClaude && chat && <OpenInClaude chat={chat} project={p.name} onClose={() => { setInClaude(false); if (chat) loadChat(chat.id); }} />}
       {panel === "team" && <TeamPanel base={base} p={p} meId={me.data?.id} onClose={() => setPanel(null)} onSaved={() => { project.reload(); setPanel(null); }} />}
       {panel === "settings" && <SettingsPanel base={base} p={p} onClose={() => setPanel(null)} onSaved={() => { project.reload(); setPanel(null); }} />}
@@ -620,6 +651,88 @@ function CitePanel({ base, cite, onClose, onOpen }: { base: string; cite: Cite; 
   );
 }
 
+/** "Add a link": a web page, a PDF on the web, or a Google Doc shared by link. Read now, and every day after. */
+function AddLink({ base, onClose, onAdded }: { base: string; onClose: () => void; onAdded: () => void }) {
+  const toast = useToast();
+  const [url, setUrl] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  const add = async () => {
+    setBusy(true);
+    setErr("");
+    try { await api(`${base}/sources/link`, { body: { url } }); toast("Added. Reading the page…"); onAdded(); }
+    catch (e) { setErr((e as Error).message); setBusy(false); }
+  };
+  return (
+    <Modal title="Add a link" width="max-w-lg" onClose={onClose}
+      footer={<><Button onClick={onClose}>Cancel</Button><Button variant="primary" busy={busy} disabled={!url.trim()} onClick={add}>Add link</Button></>}>
+      <Label>Web address</Label>
+      <input autoFocus className={inputCls} value={url} onChange={(e) => { setUrl(e.target.value); setErr(""); }} onKeyDown={(e) => e.key === "Enter" && url.trim() && add()}
+        placeholder="https://www.depts.ttu.edu/… or a Google Docs link" />
+      <ul className="mt-3 space-y-1.5 text-[12.5px] text-muted">
+        <li className="flex gap-2"><Globe className="mt-0.5 size-3.5 shrink-0 text-emerald-600" /> A web page: its main text is read (menus and footers left out).</li>
+        <li className="flex gap-2"><FileText className="mt-0.5 size-3.5 shrink-0 text-blue-600" /> A PDF on the web, scanned ones too.</li>
+        <li className="flex gap-2"><BookOpenCheck className="mt-0.5 size-3.5 shrink-0 text-neutral-500" /> A Google Doc, Sheet or Slides shared as “Anyone with the link”.</li>
+        <li className="flex gap-2"><RefreshCw className="mt-0.5 size-3.5 shrink-0 text-neutral-500" /> It&apos;s read again every day, so answers follow the page when it changes.</li>
+      </ul>
+      {err && <p className="mt-3 rounded-lg bg-orange-50 px-3 py-2 text-[13px] text-orange-800">{err}</p>}
+    </Modal>
+  );
+}
+
+/** Above a source's text: its summary, where it came from (and reading it again), how it was read, and its tags. */
+function SourceFacts({ s, base, canEdit, onChanged }: { s: Source; base: string; canEdit: boolean; onChanged: (s: Source) => void }) {
+  const toast = useToast();
+  const [adding, setAdding] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const saveTags = async (tags: string[]) => {
+    try { onChanged(await api<Source>(`${base}/sources/${s.id}`, { method: "PUT", body: { tags } })); } catch (e) { toast((e as Error).message, true); }
+  };
+  const refresh = async () => {
+    setBusy(true);
+    try { onChanged(await api<Source>(`${base}/sources/${s.id}/refresh`, { body: {} })); toast("Reading the page again…"); }
+    catch (e) { toast((e as Error).message, true); } finally { setBusy(false); }
+  };
+  if (!s.summary && !s.url && !s.ocr && !s.tags?.length && !canEdit) return null;
+  return (
+    <div className="space-y-2.5 border-b border-line px-5 py-3">
+      {s.summary && (
+        <div className="rounded-xl bg-subtle px-3.5 py-2.5">
+          <p className="mb-0.5 flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-neutral-500"><Sparkles className="size-3" /> Summary</p>
+          <p className="text-[13px] leading-relaxed text-neutral-700">{s.summary}</p>
+        </div>
+      )}
+      {s.url && (
+        <div className="flex flex-wrap items-center gap-2 text-[12.5px]">
+          <a href={s.url} target="_blank" rel="noreferrer noopener" className="flex min-w-0 items-center gap-1 font-medium text-emerald-700 hover:underline"><ExternalLink className="size-3.5 shrink-0" /><span className="truncate">{s.url}</span></a>
+          <span className="text-muted">· read {ago(s.checked_at ?? s.updated_at)}, again every day</span>
+          {canEdit && <Button size="sm" busy={busy} disabled={s.status === "indexing"} onClick={refresh}><RefreshCw className="size-3" /> Read again now</Button>}
+        </div>
+      )}
+      {s.status === "ready" && s.error && <p className="flex items-start gap-1.5 rounded-lg bg-amber-50 px-3 py-2 text-[12.5px] text-amber-900"><AlertTriangle className="mt-0.5 size-3.5 shrink-0" /> The last read failed, so this is the copy from before: {s.error}</p>}
+      {s.ocr && <p className="flex items-start gap-1.5 text-[12.5px] text-violet-800"><ScanText className="mt-0.5 size-3.5 shrink-0" /> Read from pictures of the pages. Check names and numbers against the original.</p>}
+      {(canEdit || !!s.tags?.length) && (
+        <div className="flex flex-wrap items-center gap-1.5">
+          {(s.tags ?? []).map((t) => (
+            <span key={t} className="inline-flex items-center gap-1 rounded-full bg-neutral-100 py-0.5 pl-2 pr-1 text-[12px] text-neutral-700">
+              <Tag className="size-2.5" />{t}
+              {canEdit && <button aria-label={`Remove tag ${t}`} onClick={() => saveTags(s.tags.filter((x) => x !== t))} className="rounded-full p-0.5 hover:bg-neutral-200"><X className="size-2.5" /></button>}
+            </span>
+          ))}
+          {canEdit && (adding === null ? (
+            <button onClick={() => setAdding("")} className="inline-flex items-center gap-1 rounded-full border border-dashed border-neutral-300 px-2 py-0.5 text-[12px] text-neutral-500 hover:border-neutral-400 hover:text-ink"><Plus className="size-3" /> Tag</button>
+          ) : (
+            <form onSubmit={(e) => { e.preventDefault(); if (adding.trim()) saveTags([...(s.tags ?? []), adding.trim()]); setAdding(null); }}>
+              <input autoFocus value={adding} onChange={(e) => setAdding(e.target.value)} onBlur={() => setAdding(null)} onKeyDown={(e) => e.key === "Escape" && setAdding(null)}
+                placeholder="e.g. policy" maxLength={40} aria-label="New tag" className="h-6 w-28 rounded-full border border-neutral-400 px-2 text-[12px] outline-none" />
+            </form>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
 function SourceView({ base, id, snippet, canEdit, onClose, onSaved, onGone, onDirty }: { base: string; id: number | null; snippet?: string; canEdit: (s: Source) => boolean; onClose: () => void; onSaved: (s: Source) => void; onGone: () => void; onDirty: (dirty: boolean) => void }) {
   const toast = useToast();
   const q = useApi<Source>(id ? `${base}/sources/${id}` : null);
@@ -678,9 +791,10 @@ function SourceView({ base, id, snippet, canEdit, onClose, onSaved, onGone, onDi
         {id === null && <Button size="sm" onClick={onClose} aria-label="Cancel"><X className="size-3.5" /></Button>}
       </div>
       {s && <p className="border-b border-line bg-subtle px-5 py-1.5 text-xs text-muted">
-        {s.status === "indexing" ? "Reading and indexing…" : s.status === "error" ? <span className="text-orange-700">{s.error}</span>
+        {s.status === "indexing" ? stageOf(s) : s.status === "error" ? <span className="text-orange-700">{s.error}</span>
           : <>{kindOf(s)} · added by {s.mine ? "you" : s.added_by} · {s.chars.toLocaleString()} characters in {s.chunks} {s.chunks === 1 ? "passage" : "passages"} · {s.embedded ? "found by meaning and keywords" : "found by keywords"} · updated {ago(s.updated_at)}</>}
       </p>}
+      {s && !(note && editing) && <SourceFacts s={s} base={base} canEdit={mayEdit} onChanged={(n) => { q.setData(n); onSaved(n); }} />}
       {note && editing && mayEdit ? (
         <textarea autoFocus={id === null} value={body} onChange={(e) => setContent(e.target.value)} placeholder="Write anything you want to ask about later: notes, procedures, contacts, meeting minutes…"
           className="min-h-0 flex-1 resize-none px-6 py-5 text-sm leading-relaxed outline-none placeholder:text-neutral-400" />
