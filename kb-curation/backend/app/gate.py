@@ -33,7 +33,7 @@ from .config import CHATBOT_API_URL, CHATBOT_FEED_TOKEN
 from .db import SessionLocal, get_db
 from .gate_models import EXPECTS, GateQuestion, GateRun
 from .models import Activity, Chatbot, User, now
-from .users import actor, current_user
+from .users import actor, current_user, manages
 
 log = logging.getLogger("release_check")
 REQUIRED = os.getenv("RELEASE_CHECK_REQUIRED", "true").strip().lower() not in ("0", "false", "no")
@@ -649,7 +649,7 @@ def check_publish(db: Session, bot: Chatbot, user: User, override: str) -> str |
     st = state(db, bot)
     if st["ok"]:
         return None
-    if user.is_admin and len((override or "").strip()) >= 10:
+    if manages(user, bot.id) and len((override or "").strip()) >= 10:
         return override.strip()
     raise HTTPException(409, f"Release check: {st['message']} Run the check, or publish anyway with a reason.")
 

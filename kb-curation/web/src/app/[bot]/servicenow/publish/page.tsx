@@ -8,6 +8,7 @@ import { useBot } from "@/components/shell";
 import { ChangeList } from "@/components/changes";
 import { Badge, Button, Card, Empty, ErrorNote, Loading, Page, PageHeader, Tabs, useToast } from "@/components/ui";
 import { cn, dateTime, plural } from "@/lib/utils";
+import { useMe } from "@/lib/me";
 
 type Draft = { base_version: number | null; next_version: number; changes: Change[]; counts: { added: number; modified: number; removed: number }; total: number; waiting_review: number };
 type Kind = "all" | "added" | "modified" | "removed";
@@ -22,6 +23,7 @@ export default function SnPublishPage() {
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
   const [kind, setKind] = useState<Kind>("all");
+  const viewOnly = !!useMe().data?.kb_view_only;
   const [limit, setLimit] = useState(40);
   const d = draft.data;
   const feed = useApi<Feed>(`/api/chatbots/${bot}/chatbot/feed`);
@@ -157,9 +159,11 @@ export default function SnPublishPage() {
                 <span>{plural(d.waiting_review, "article is", "articles are")} still in <Link href={`/${bot}/servicenow`} className="font-medium underline">To do</Link> and aren&apos;t included.</span>
               </div>
             )}
+            {viewOnly ? <p className="mt-4 rounded-xl bg-subtle px-3 py-2.5 text-xs text-muted">View only: an admin or the owner of this knowledge base releases it.</p> : <>
             <textarea className="mt-4 h-20 w-full resize-none rounded-[10px] border border-line p-2.5 text-[13px] outline-none placeholder:text-neutral-400 focus:border-neutral-400" placeholder="What is in this version? (optional)" value={note} onChange={(e) => setNote(e.target.value)} />
             <Button variant="primary" className="mt-3 w-full" busy={busy} disabled={d.changes.length === 0} onClick={publish}>{d.changes.length === 0 ? (d.base_version ? `Nothing new since version ${d.base_version}` : "Nothing to release yet") : <><Rocket className="size-4" /> Release version {d.next_version}</>}</Button>
             <p className="mt-2.5 text-center text-xs text-muted">Creates a permanent, read-only version.</p>
+            </>}
           </Card>
         </div>
       )}

@@ -5,6 +5,7 @@ import { Suspense, useMemo, useState } from "react";
 import { useBot } from "@/components/shell";
 import { Badge, Button, Card, Empty, ErrorNote, inputCls, Loading, Page, PageHeader, Switch, Tabs, useToast } from "@/components/ui";
 import { api, useApi } from "@/lib/api";
+import { runs, useMe } from "@/lib/me";
 import { spBase } from "@/lib/support";
 import { cn } from "@/lib/utils";
 
@@ -26,7 +27,7 @@ function Inner() {
   const [q, setQ] = useState("");
   const [picked, setPicked] = useState<Set<number>>(new Set());
   const [busy, setBusy] = useState<string | null>(null);
-  const me = useApi<{ is_admin: boolean }>("/api/me");
+  const me = useMe();
   const list = useApi<List>(`/api/chatbots/${bot}/support/articles?shown=${shown}${cat ? `&category=${cat}` : ""}`);
   const rows = useMemo(() => {
     const w = q.trim().toLowerCase();
@@ -66,10 +67,10 @@ function Inner() {
 
       {d && (
         <Card className="mb-5 flex flex-wrap items-center gap-x-8 gap-y-3 px-5 py-4">
-          {me.data?.is_admin
+          {runs(me.data, bot)
             ? <Switch on={d.support_on} onChange={setSite} label={d.support_on ? "The support site is on" : "The support site is off"}
                 hint={d.support_on ? "Visitors can read ticked articles, comment and send requests." : "Visitors see \"not available\". Tick articles first, then turn it on."} />
-            : <p className="text-[13px]"><b>{d.support_on ? "The support site is on." : "The support site is off."}</b> <span className="text-muted">An admin turns it on or off.</span></p>}
+            : <p className="text-[13px]"><b>{d.support_on ? "The support site is on." : "The support site is off."}</b> <span className="text-muted">An admin or the owner of this knowledge base turns it on or off.</span></p>}
           <p className="text-[13px] text-muted"><b className="text-ink tabular-nums">{d.shown}</b> of {d.total} published articles are shown{cat || shown ? " (in this view)" : ""}.</p>
           <Link href={`/${bot}/feedback`} className="text-[13px] text-brand hover:underline">Feedback from visitors →</Link>
         </Card>

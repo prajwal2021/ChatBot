@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session
 from . import work_core as core
 from .db import get_db
 from .models import User, now
-from .personal import pk_user
+from .users import work_user
 from .work_models import (ISSUE_TYPES, OPEN, PRIORITIES, STATUSES, WorkChange, WorkComment, WorkIssue, WorkMember, WorkProject, WorkSprint,
                           WorkTime, WorkUpdate)
 
@@ -24,7 +24,7 @@ def ctx_of(user: User) -> core.Ctx:
 
 
 @router.get("/meta")
-def meta(user: User = Depends(pk_user), db: Session = Depends(get_db)):
+def meta(user: User = Depends(work_user), db: Session = Depends(get_db)):
     """The fixed lists the screens need, and everyone who can be added to a project."""
     return {"statuses": [{"id": s, "label": lab, "category": cat} for s, lab, cat in STATUSES], "types": list(ISSUE_TYPES),
             "priorities": list(PRIORITIES), "me": {"id": user.id, "name": user.name},
@@ -67,7 +67,7 @@ def _project_full(db: Session, user: User, p: WorkProject) -> dict:
 
 
 @router.get("/projects")
-def projects(user: User = Depends(pk_user), db: Session = Depends(get_db)):
+def projects(user: User = Depends(work_user), db: Session = Depends(get_db)):
     names = core.user_names(db)
     rows = db.scalars(select(WorkProject).where(WorkProject.id.in_(core.visible_ids(user))).order_by(WorkProject.status, WorkProject.name)).all()
     c = core.counts(db, [p.id for p in rows])
@@ -77,7 +77,7 @@ def projects(user: User = Depends(pk_user), db: Session = Depends(get_db)):
 
 
 @router.post("/projects")
-def create_project(b: ProjectIn, user: User = Depends(pk_user), db: Session = Depends(get_db)):
+def create_project(b: ProjectIn, user: User = Depends(work_user), db: Session = Depends(get_db)):
     ctx = ctx_of(user)
     p = core.create_project(db, ctx, b.name, b.key, b.description, b.board)
     for m in b.members:
@@ -88,12 +88,12 @@ def create_project(b: ProjectIn, user: User = Depends(pk_user), db: Session = De
 
 
 @router.get("/projects/{pid}")
-def project(pid: int, user: User = Depends(pk_user), db: Session = Depends(get_db)):
+def project(pid: int, user: User = Depends(work_user), db: Session = Depends(get_db)):
     return _project_full(db, user, core.get_project(db, user, pid))
 
 
 @router.get("/projects/key/{key}")
-def project_by_key(key: str, user: User = Depends(pk_user), db: Session = Depends(get_db)):
+def project_by_key(key: str, user: User = Depends(work_user), db: Session = Depends(get_db)):
     p = db.scalar(select(WorkProject).where(func.upper(WorkProject.key) == key.upper()))
     if p is None:
         raise HTTPException(404, "Project not found")
@@ -101,7 +101,7 @@ def project_by_key(key: str, user: User = Depends(pk_user), db: Session = Depend
 
 
 @router.patch("/projects/{pid}")
-def edit_project(pid: int, b: ProjectEdit, user: User = Depends(pk_user), db: Session = Depends(get_db)):
+def edit_project(pid: int, b: ProjectEdit, user: User = Depends(work_user), db: Session = Depends(get_db)):
     fields = b.model_dump(exclude_unset=True)
     need = "admin" if set(fields) & {"name", "description", "board", "status", "color", "owner_id"} else "edit"
     p = core.get_project(db, user, pid, need)
@@ -111,7 +111,7 @@ def edit_project(pid: int, b: ProjectEdit, user: User = Depends(pk_user), db: Se
 
 
 @router.delete("/projects/{pid}")
-def delete_project(pid: int, user: User = Depends(pk_user), db: Session = Depends(get_db)):
+def delete_project(pid: int, user: User = Depends(work_user), db: Session = Depends(get_db)):
     p = core.get_project(db, user, pid)
     if p.owner_id != user.id:
         raise HTTPException(403, "Only the project's lead can delete it.")
@@ -126,7 +126,7 @@ class MemberIn(BaseModel):
 
 
 @router.put("/projects/{pid}/members/{uid}")
-def set_member(pid: int, uid: int, b: MemberIn, user: User = Depends(pk_user), db: Session = Depends(get_db)):
+def set_member(pid: int, uid: int, b: MemberIn, user: User = Depends(work_user), db: Session = Depends(get_db)):
     p = core.get_project(db, user, pid)
     core.set_member(db, ctx_of(user), p, uid, b.role)
     db.commit()
@@ -173,7 +173,7 @@ NULLABLE = ("assignee_id", "points", "estimate_minutes", "sprint_id", "epic_id",
 
 
 @router.post("/projects/{pid}/issues")
-def create_issue(pid: int, b: IssueIn, user: User = Depends(pk_user), db: Session = Depends(get_db)):
+def create_issue(pid: int, b: IssueIn, user: User = Depends(work_user), db: Session = Depends(get_db)):
     p = core.get_project(db, user, pid, "edit")
     fields = {k: v for k, v in b.model_dump(exclude={"title"}).items() if v not in (None, [], "") or k == "description"}
     it = core.create_issue(db, ctx_of(user), p, b.title, **fields)
@@ -183,7 +183,7 @@ def create_issue(pid: int, b: IssueIn, user: User = Depends(pk_user), db: Sessio
 
 @router.get("/issues")
 def issues(project_id: int | None = None, assignee: str = "", status: str = "open", type: str = "", q: str = "", sprint_id: int | None = None,
-           epic_id: int | None = None, label: str = "", limit: int = 500, user: User = Depends(pk_user), db: Session = Depends(get_db)):
+           epic_id: int | None = None, label: str = "", limit: int = 500, user: User = Depends(work_user), db: Session = Depends(get_db)):
     """The issue navigator: filter by project, assignee (me / none / an id), status (open, done, any, or one), type, words, sprint, epic, label."""
     sel = select(WorkIssue).where(WorkIssue.project_id.in_(core.visible_ids(user)))
     if project_id:
@@ -221,7 +221,7 @@ def issues(project_id: int | None = None, assignee: str = "", status: str = "ope
 
 
 @router.get("/issues/{ref}")
-def issue(ref: str, user: User = Depends(pk_user), db: Session = Depends(get_db)):
+def issue(ref: str, user: User = Depends(work_user), db: Session = Depends(get_db)):
     it = core.find_issue(db, user, ref)
     p = db.get(WorkProject, it.project_id)
     names = core.user_names(db)
@@ -255,7 +255,7 @@ def issue(ref: str, user: User = Depends(pk_user), db: Session = Depends(get_db)
 
 
 @router.patch("/issues/{iid}")
-def edit_issue(iid: int, b: IssueEdit, user: User = Depends(pk_user), db: Session = Depends(get_db)):
+def edit_issue(iid: int, b: IssueEdit, user: User = Depends(work_user), db: Session = Depends(get_db)):
     it = core.get_issue(db, user, iid, "edit")
     fields = b.model_dump(exclude_unset=True)
     ctx = ctx_of(user)
@@ -273,7 +273,7 @@ def edit_issue(iid: int, b: IssueEdit, user: User = Depends(pk_user), db: Sessio
 
 
 @router.delete("/issues/{iid}")
-def delete_issue(iid: int, user: User = Depends(pk_user), db: Session = Depends(get_db)):
+def delete_issue(iid: int, user: User = Depends(work_user), db: Session = Depends(get_db)):
     it = core.get_issue(db, user, iid)
     p = db.get(WorkProject, it.project_id)
     if not (core.allowed(core.role(db, user, p), "admin") or it.reporter_id == user.id):
@@ -291,7 +291,7 @@ class RankIn(BaseModel):
 
 
 @router.post("/projects/{pid}/rank")
-def rank(pid: int, b: RankIn, user: User = Depends(pk_user), db: Session = Depends(get_db)):
+def rank(pid: int, b: RankIn, user: User = Depends(work_user), db: Session = Depends(get_db)):
     """Drag and drop in the backlog: a new place in the order, and maybe a new sprint."""
     p = core.get_project(db, user, pid, "edit")
     it = core.get_issue(db, user, b.issue_id, "edit")
@@ -318,7 +318,7 @@ def rank(pid: int, b: RankIn, user: User = Depends(pk_user), db: Session = Depen
 # ── board and backlog ─────────────────────────────────────────────────────────
 
 @router.get("/projects/{pid}/board")
-def board(pid: int, sprint_id: int | None = None, user: User = Depends(pk_user), db: Session = Depends(get_db)):
+def board(pid: int, sprint_id: int | None = None, user: User = Depends(work_user), db: Session = Depends(get_db)):
     """Scrum: the active (or given) sprint. Kanban: everything open, and what was done in the last two weeks."""
     p = core.get_project(db, user, pid)
     names = core.user_names(db)
@@ -337,7 +337,7 @@ def board(pid: int, sprint_id: int | None = None, user: User = Depends(pk_user),
 
 
 @router.get("/projects/{pid}/backlog")
-def backlog(pid: int, user: User = Depends(pk_user), db: Session = Depends(get_db)):
+def backlog(pid: int, user: User = Depends(work_user), db: Session = Depends(get_db)):
     p = core.get_project(db, user, pid)
     names = core.user_names(db)
     sprints = db.scalars(select(WorkSprint).where(WorkSprint.project_id == p.id, WorkSprint.state != "closed").order_by(WorkSprint.state != "active", WorkSprint.id)).all()
@@ -376,7 +376,7 @@ def _sprint(db: Session, user: User, sid: int) -> WorkSprint:
 
 
 @router.post("/projects/{pid}/sprints")
-def create_sprint(pid: int, b: SprintIn, user: User = Depends(pk_user), db: Session = Depends(get_db)):
+def create_sprint(pid: int, b: SprintIn, user: User = Depends(work_user), db: Session = Depends(get_db)):
     p = core.get_project(db, user, pid, "admin")
     s = core.create_sprint(db, ctx_of(user), p, b.name, b.goal, b.start_date, b.end_date)
     db.commit()
@@ -384,7 +384,7 @@ def create_sprint(pid: int, b: SprintIn, user: User = Depends(pk_user), db: Sess
 
 
 @router.patch("/sprints/{sid}")
-def edit_sprint(sid: int, b: SprintIn, user: User = Depends(pk_user), db: Session = Depends(get_db)):
+def edit_sprint(sid: int, b: SprintIn, user: User = Depends(work_user), db: Session = Depends(get_db)):
     s = _sprint(db, user, sid)
     core.edit_sprint(db, ctx_of(user), s, **b.model_dump(exclude_unset=True))
     db.commit()
@@ -392,7 +392,7 @@ def edit_sprint(sid: int, b: SprintIn, user: User = Depends(pk_user), db: Sessio
 
 
 @router.post("/sprints/{sid}/start")
-def start_sprint(sid: int, b: SprintIn, user: User = Depends(pk_user), db: Session = Depends(get_db)):
+def start_sprint(sid: int, b: SprintIn, user: User = Depends(work_user), db: Session = Depends(get_db)):
     s = _sprint(db, user, sid)
     if b.name or b.goal:
         core.edit_sprint(db, ctx_of(user), s, name=b.name or None, goal=b.goal or None)
@@ -402,7 +402,7 @@ def start_sprint(sid: int, b: SprintIn, user: User = Depends(pk_user), db: Sessi
 
 
 @router.post("/sprints/{sid}/complete")
-def complete_sprint(sid: int, b: CompleteIn, user: User = Depends(pk_user), db: Session = Depends(get_db)):
+def complete_sprint(sid: int, b: CompleteIn, user: User = Depends(work_user), db: Session = Depends(get_db)):
     s = _sprint(db, user, sid)
     r = core.complete_sprint(db, ctx_of(user), s, b.move_to)
     db.commit()
@@ -410,7 +410,7 @@ def complete_sprint(sid: int, b: CompleteIn, user: User = Depends(pk_user), db: 
 
 
 @router.delete("/sprints/{sid}")
-def delete_sprint(sid: int, user: User = Depends(pk_user), db: Session = Depends(get_db)):
+def delete_sprint(sid: int, user: User = Depends(work_user), db: Session = Depends(get_db)):
     s = _sprint(db, user, sid)
     core.get_project(db, user, s.project_id, "admin")
     if s.state != "future":
@@ -429,7 +429,7 @@ class CommentIn(BaseModel):
 
 
 @router.post("/issues/{iid}/comments")
-def comment(iid: int, b: CommentIn, user: User = Depends(pk_user), db: Session = Depends(get_db)):
+def comment(iid: int, b: CommentIn, user: User = Depends(work_user), db: Session = Depends(get_db)):
     it = core.get_issue(db, user, iid, "edit")
     core.add_comment(db, ctx_of(user), it, b.text)
     db.commit()
@@ -444,7 +444,7 @@ def _own_comment(db: Session, user: User, cid: int) -> WorkComment:
 
 
 @router.patch("/comments/{cid}")
-def edit_comment(cid: int, b: CommentIn, user: User = Depends(pk_user), db: Session = Depends(get_db)):
+def edit_comment(cid: int, b: CommentIn, user: User = Depends(work_user), db: Session = Depends(get_db)):
     c = _own_comment(db, user, cid)
     c.text, c.edited_at = b.text.strip(), now()
     db.commit()
@@ -452,7 +452,7 @@ def edit_comment(cid: int, b: CommentIn, user: User = Depends(pk_user), db: Sess
 
 
 @router.delete("/comments/{cid}")
-def delete_comment(cid: int, user: User = Depends(pk_user), db: Session = Depends(get_db)):
+def delete_comment(cid: int, user: User = Depends(work_user), db: Session = Depends(get_db)):
     db.delete(_own_comment(db, user, cid))
     db.commit()
     return {"ok": True}
@@ -465,7 +465,7 @@ class TimeIn(BaseModel):
 
 
 @router.post("/issues/{iid}/time")
-def log_time(iid: int, b: TimeIn, user: User = Depends(pk_user), db: Session = Depends(get_db)):
+def log_time(iid: int, b: TimeIn, user: User = Depends(work_user), db: Session = Depends(get_db)):
     it = core.get_issue(db, user, iid, "edit")
     core.log_time(db, ctx_of(user), it, core.parse_duration(b.duration), b.day, b.note)
     db.commit()
@@ -473,7 +473,7 @@ def log_time(iid: int, b: TimeIn, user: User = Depends(pk_user), db: Session = D
 
 
 @router.delete("/time/{tid}")
-def delete_time(tid: int, user: User = Depends(pk_user), db: Session = Depends(get_db)):
+def delete_time(tid: int, user: User = Depends(work_user), db: Session = Depends(get_db)):
     t = db.get(WorkTime, tid)
     if not t or t.user_id != user.id:
         raise HTTPException(404, "Not found")
@@ -483,7 +483,7 @@ def delete_time(tid: int, user: User = Depends(pk_user), db: Session = Depends(g
 
 
 @router.get("/timesheet")
-def timesheet(week: date | None = None, user: User = Depends(pk_user), db: Session = Depends(get_db)):
+def timesheet(week: date | None = None, user: User = Depends(work_user), db: Session = Depends(get_db)):
     """My time for one week (Monday to Sunday), by issue and day."""
     start = (week or date.today())
     start = start - timedelta(days=start.weekday())
@@ -503,14 +503,14 @@ def timesheet(week: date | None = None, user: User = Depends(pk_user), db: Sessi
 
 
 @router.get("/my")
-def my(user: User = Depends(pk_user), db: Session = Depends(get_db)):
+def my(user: User = Depends(work_user), db: Session = Depends(get_db)):
     return core.my_work(db, user)
 
 
 # ── reports ───────────────────────────────────────────────────────────────────
 
 @router.get("/projects/{pid}/reports")
-def reports(pid: int, user: User = Depends(pk_user), db: Session = Depends(get_db)):
+def reports(pid: int, user: User = Depends(work_user), db: Session = Depends(get_db)):
     p = core.get_project(db, user, pid)
     names = core.user_names(db)
     out: dict = {"project": {"id": p.id, "key": p.key, "name": p.name}}

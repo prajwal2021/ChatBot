@@ -3,6 +3,7 @@ import { Globe, Loader2, Plus, Search, X } from "lucide-react";
 import Link from "next/link";
 import { useMemo, useState } from "react";
 import { api, useApi } from "@/lib/api";
+import { runs, useMe } from "@/lib/me";
 import type { SnCategory, SnLink } from "@/lib/sn";
 import { useBot } from "@/components/shell";
 import { Badge, Button, Card, Empty, ErrorNote, inputCls, Label, Loading, Modal, Page, PageHeader, paged, Pager, Tabs, useToast } from "@/components/ui";
@@ -32,7 +33,7 @@ export default function SnWebPagesPage() {
   const [removing, setRemoving] = useState<Group | null>(null);
   const links = useApi<SnLink[]>(`/api/chatbots/${bot}/servicenow/links`, 10000);
   const cats = useApi<{ categories: SnCategory[] }>(`/api/chatbots/${bot}/servicenow/categories`);
-  const admin = !!useApi<{ is_admin: boolean }>("/api/me").data?.is_admin;   // everyone sees the pages; only admins change them
+  const admin = runs(useMe().data, bot);   // everyone sees the pages; admins and the KB owner change them
   const error = links.error || cats.error;
 
   const groups = useMemo(() => {

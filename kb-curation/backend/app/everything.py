@@ -17,7 +17,7 @@ from . import work_core as core
 from .db import get_db
 from .models import Chatbot, SnArticle, SnCategory, SpFeedback, User
 from .signal_models import SignalItem, SignalTopic
-from .users import allowed_cats, article_in, current_user, fits
+from .users import allowed_cats, article_in, can_work, current_user, fits
 
 router = APIRouter(dependencies=[Depends(current_user)])
 PER_KIND = 8
@@ -86,7 +86,7 @@ def search(db: Session, user: User, q: str, limit: int = PER_KIND, kinds: set[st
                               .order_by(SpFeedback.created_at.desc()).limit(limit)).all()
             out["visitors"] += [{"id": f.id, "title": f"{f.ref} · {f.subject or f.kind}", "text": _snippet(f.body, terms), "href": f"/{b.key}/feedback",
                                  "kb": b.name, "meta": f"{f.kind} · {f.status}"} for f in rows]
-    if want("work") and user.personal_kb:
+    if want("work") and can_work(user):
         keys = dict(db.execute(select(core.WorkProject.id, core.WorkProject.key)).all())
         for h in core.search(db, user, q, limit):
             key = keys.get(h.get("project_id"), "")

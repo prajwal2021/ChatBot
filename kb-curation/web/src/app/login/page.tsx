@@ -62,9 +62,11 @@ export default function LoginPage() {
       });
       if (!r.ok) {
         const j = await r.json().catch(() => ({}));
-        throw new Error(r.status === 401 ? "That name and password don't match. Check both and try again." : j.detail || `Sign-in failed (${r.status})`);
+        throw new Error(r.status === 401 ? "That name or email and password don't match. Check both and try again." : j.detail || `Sign-in failed (${r.status})`);
       }
-      go(router);
+      const j = await r.json().catch(() => ({}));
+      if (j.must_change_password) router.replace(`/settings?next=${encodeURIComponent(next())}`);   // their own password first
+      else go(router);
     } catch (e) {
       const m = (e as Error).message;
       setErr(isNetworkError(e) ? "Can't reach the KB Curation server. Check that you are on the TTU network or VPN." : m);
@@ -103,12 +105,12 @@ export default function LoginPage() {
       <main className="flex flex-1 items-center justify-center px-6 py-12 lg:px-16">
         <div className="w-full max-w-[380px]">
           <h2 className="text-[22px] font-semibold tracking-tight">Sign in</h2>
-          <p className="mt-1 text-sm text-muted">Use the name and password your administrator set up for you.</p>
+          <p className="mt-1 text-sm text-muted">Use the name or email and the password your administrator set up for you.</p>
 
           <form onSubmit={submit} className="mt-7 space-y-4" noValidate>
             <div>
-              <Label>Name</Label>
-              <input id="name" autoFocus autoComplete="username" placeholder="e.g. Prajwal" className={cn(inputCls, "h-10")}
+              <Label>Name or email</Label>
+              <input id="name" autoFocus autoComplete="username" placeholder="e.g. Prajwal or you@ttu.edu" className={cn(inputCls, "h-10")}
                 value={name} onChange={(e) => { setName(e.target.value); setErr(null); }} />
             </div>
             <div>
@@ -135,11 +137,58 @@ export default function LoginPage() {
             </Button>
           </form>
 
-          <p className="mt-6 border-t border-line pt-4 text-xs leading-relaxed text-muted">
-            No account, or forgot your password? Ask your KB Curation administrator. They can create an account or reset a password for you.
-          </p>
+          <ForgotPassword name={name} />
         </div>
       </main>
+    </div>
+  );
+}
+
+/** "Forgot your password?": there is no email here, so the admins get a notice and set a new one. The answer is the
+ *  same whether or not the account exists. */
+function ForgotPassword({ name }: { name: string }) {
+  const [open, setOpen] = useState(false);
+  const [who, setWho] = useState("");
+  const [state, setState] = useState<"idle" | "busy" | "sent" | "error">("idle");
+  const [msg, setMsg] = useState("");
+  const send = async (e: FormEvent) => {
+    e.preventDefault();
+    setState("busy");
+    try {
+      const r = await fetch(`${API}/api/password-help`, {
+        method: "POST", credentials: "include", cache: "no-store",
+        headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: who.trim() }),
+      });
+      if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || `Request failed (${r.status})`);
+      setState("sent");
+    } catch (e) {
+      setMsg(isNetworkError(e) ? "Can't reach the KB Curation server. Check that you are on the TTU network or VPN." : (e as Error).message);
+      setState("error");
+    }
+  };
+  return (
+    <div className="mt-6 border-t border-line pt-4 text-xs leading-relaxed text-muted">
+      {!open ? (
+        <p>
+          <button type="button" onClick={() => { setOpen(true); setWho(name.trim()); }} className="font-medium text-ink underline underline-offset-2">Forgot your password?</button>
+          {" "}No account yet? Ask your KB Curation administrator.
+        </p>
+      ) : state === "sent" ? (
+        <p role="status" className="rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2.5 text-[13px] text-emerald-800">
+          Request sent. If that account exists, an admin has been told and will set a new password for you. You&apos;ll choose your own the next time you sign in.
+        </p>
+      ) : (
+        <form onSubmit={send} className="space-y-2">
+          <p className="text-[13px] font-medium text-ink">Reset your password</p>
+          <p>Enter your name or email. An admin is told and sets a temporary password, which you change when you next sign in.</p>
+          <input aria-label="Name or email for the reset" autoFocus className={cn(inputCls, "h-9")} value={who} onChange={(e) => setWho(e.target.value)} placeholder="Name or email" />
+          {state === "error" && <p className="text-orange-700">{msg}</p>}
+          <div className="flex gap-2">
+            <Button type="submit" size="sm" variant="primary" busy={state === "busy"} disabled={!who.trim()}>Ask for a reset</Button>
+            <Button type="button" size="sm" onClick={() => { setOpen(false); setState("idle"); }}>Cancel</Button>
+          </div>
+        </form>
+      )}
     </div>
   );
 }

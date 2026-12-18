@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 export const API = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8010";
+export const MUST_CHANGE = "Choose a new password first.";   // users.current_user's answer until they do
 
 export async function api<T = unknown>(path: string, opts: { method?: string; body?: unknown } = {}): Promise<T> {
   const r = await fetch(API + path, {
@@ -23,6 +24,13 @@ export async function api<T = unknown>(path: string, opts: { method?: string; bo
       const j = await r.json();
       if (typeof j.detail === "string") msg = j.detail;
     } catch {}
+    // a password an admin set: Settings first, then back here (the API refuses everything else until then)
+    if (r.status === 403 && msg === MUST_CHANGE) {
+      const base = process.env.NEXT_PUBLIC_BASE_PATH ?? "";
+      const here = window.location.pathname.slice(base.length) + window.location.search;
+      if (!here.startsWith("/settings") && !/^\/[^/]+\/settings/.test(here))
+        window.location.assign(`${base}/settings?next=${encodeURIComponent(here || "/")}`);
+    }
     throw new Error(msg);
   }
   return r.json();
