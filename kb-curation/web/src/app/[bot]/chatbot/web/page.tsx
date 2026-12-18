@@ -74,7 +74,7 @@ export default function WebChatbotPage() {
               <p><b>{d.name}</b> has a chatbot built into the chatbot server. Its name, greeting and rules are set there, so they aren&apos;t changed here.</p>
             </Card>
           ) : !d.is_admin ? (
-            <Card className="p-5 text-[13px]">{a ? <p><b>{a.display_name}</b>: {a.tagline || a.covers || "no description"}</p> : <p>No chatbot is set up for this knowledge base yet. An admin can set one up here.</p>}</Card>
+            <Card className="p-5 text-[13px]">{a ? <p><b>{a.display_name}</b>: {a.tagline || a.covers || "no description"}</p> : <p>No chatbot is set up for this knowledge base yet. An admin or the owner of this knowledge base can set one up here.</p>}</Card>
           ) : (
             <Card className="space-y-4 p-5 text-[13px]">
               <div className="flex items-center gap-2">

@@ -17,7 +17,7 @@ from .config import DATA_DIR, PUBLIC_API_BASE, SN_IMPORT_TOKEN
 from .db import get_db
 from .diffing import line_diff, word_diff
 from .models import Activity, Chatbot, SnArticle, SnArticleEvent, SnAsset, SnCategory, SnLink, SnLinkEvent, SnVersion, User, now
-from .users import actor, allowed_cats, article_in, current_user, fits, require_admin
+from .users import actor, allowed_cats, article_in, current_user, fits, manages
 
 router = APIRouter(dependencies=[Depends(current_user)])   # every ServiceNow screen needs a signed-in reviewer
 public = APIRouter()   # image files linked from published exports, and the import guarded by its own token
@@ -38,9 +38,9 @@ def bot_cats(bot: Chatbot = Depends(get_bot), user: User = Depends(current_user)
 
 
 def release_bot(bot: Chatbot = Depends(get_bot), user: User = Depends(current_user)) -> Chatbot:
-    """The KB, for releases: only admins may see or make them."""
-    if not user.is_admin:
-        raise HTTPException(403, "Only admins can see releases.")
+    """The KB, for releases and its watched links: only admins and its KB owner (users.manages)."""
+    if not manages(user, bot.id):
+        raise HTTPException(403, "Only admins and the owner of this knowledge base can do this.")
     return bot
 
 
@@ -98,7 +98,7 @@ def overview(bot: Chatbot = Depends(get_bot), cats: set[int] | None = Depends(bo
     links = dict(db.execute(select(SnLink.status, func.count()).where(SnLink.chatbot_id == bot.id).group_by(SnLink.status)).all())
     imp = db.scalar(select(Activity).where(Activity.chatbot_id == bot.id, Activity.area == "servicenow", Activity.action == "import")
                     .order_by(Activity.id.desc()).limit(1))
-    releases = bool(user.is_admin)                     # releases are for admins only
+    releases = manages(user, bot.id)                     # releases are for admins and the KB owner
     v = sn.latest(db, bot) if releases else None
     d = sn.draft(db, bot) if releases else {"counts": {}, "changes": []}
     recent = db.execute(select(SnLinkEvent, SnLink).join(SnLink, SnLink.id == SnLinkEvent.link_id)
@@ -149,7 +149,7 @@ def home(bot: Chatbot = Depends(get_bot), cats: set[int] | None = Depends(bot_ca
 def insights(weeks: int = 12, bot: Chatbot = Depends(get_bot), cats: set[int] | None = Depends(bot_cats),
              user: User = Depends(current_user), db: Session = Depends(get_db)):
     """The Insights page: knowledge base health, review pace, web pages and AI suggestions (scoped like everything else)."""
-    return insights_mod.insights(db, bot, cats, weeks=min(max(weeks, 4), 52), releases=bool(user.is_admin))
+    return insights_mod.insights(db, bot, cats, weeks=min(max(weeks, 4), 52), releases=manages(user, bot.id))
 
 
 # ── categories and links ──────────────────────────────────────────────────────
@@ -253,7 +253,7 @@ def links(bot: Chatbot = Depends(get_bot), db: Session = Depends(get_db)):
 
 
 @router.post("/api/chatbots/{key}/servicenow/links")
-def add_link(b: LinkIn, bot: Chatbot = Depends(get_bot), _: User = Depends(require_admin), who: str = Depends(actor),
+def add_link(b: LinkIn, bot: Chatbot = Depends(release_bot), who: str = Depends(actor),
              db: Session = Depends(get_db)):
     if not b.category_id:
         raise HTTPException(400, "Choose a category for the link.")
@@ -272,8 +272,10 @@ def _link(db: Session, lid: int, user: User) -> SnLink:
 
 
 @router.patch("/api/servicenow/links/{lid}")
-def update_link(lid: int, b: LinkIn, user: User = Depends(require_admin), who: str = Depends(actor), db: Session = Depends(get_db)):
+def update_link(lid: int, b: LinkIn, user: User = Depends(current_user), who: str = Depends(actor), db: Session = Depends(get_db)):
     l = _link(db, lid, user)
+    if not manages(user, l.chatbot_id):
+        raise HTTPException(403, "Only admins and the owner of this knowledge base can do this.")
     if b.label is not None:
         l.label = b.label.strip()[:120]
     if b.set_schedule:
@@ -287,8 +289,10 @@ def update_link(lid: int, b: LinkIn, user: User = Depends(require_admin), who: s
 
 
 @router.delete("/api/servicenow/links/{lid}")
-def delete_link(lid: int, _: User = Depends(require_admin), who: str = Depends(actor), db: Session = Depends(get_db)):
+def delete_link(lid: int, user: User = Depends(current_user), who: str = Depends(actor), db: Session = Depends(get_db)):
     l = db.get(SnLink, lid)
+    if l and not manages(user, l.chatbot_id):
+        raise HTTPException(403, "Only admins and the owner of this knowledge base can do this.")
     if l:
         sn.record(db, l.chatbot_id, "link_removed", who, f"Removed the link {l.url}")
         heir = next((x for x in sn.siblings(db, l) if x.id != l.id), None)
@@ -401,7 +405,7 @@ def review_summary(bot: Chatbot = Depends(get_bot), mine: set[int] | None = Depe
     for k, n in db.execute(select(SnArticle.p_kind, func.count()).where(SnArticle.chatbot_id == bot.id, sn.todo_clause(), article_in(mine))
                            .group_by(SnArticle.p_kind)):
         kinds[k or "import"] = kinds.get(k or "import", 0) + n
-    return {"releases": bool(user.is_admin), "status": {s: st.get(s, 0) for s in sn.STATES}, "todo": sum(kinds.values()),
+    return {"releases": manages(user, bot.id), "status": {s: st.get(s, 0) for s in sn.STATES}, "todo": sum(kinds.values()),
             "flags": sorted(flags.items(), key=lambda x: -x[1]), "kinds": kinds}
 
 

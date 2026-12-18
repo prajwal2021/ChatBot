@@ -29,7 +29,7 @@ from .config import AGENTSCOPE_API_URL, AGENTSCOPE_SERVICE_TOKEN, SIGNAL_EVERY_M
 from .db import SessionLocal, get_db
 from .models import Chatbot, User, now
 from .signal_models import SignalItem, SignalTopic
-from .users import allowed_cats, current_user
+from .users import allowed_cats, can_work, current_user
 from .work_models import WorkIssue, WorkProject
 
 router = APIRouter(prefix="/api/signal", dependencies=[Depends(current_user)])
@@ -483,6 +483,8 @@ def issue_text(db: Session, t: SignalTopic, items: list[SignalItem]) -> str:
 @router.post("/topics/{tid}/file")
 def file_topic(tid: int, body: FileBody, user: User = Depends(current_user), db: Session = Depends(get_db)):
     """File the topic as a Worklog issue (a task) in a project the person can edit."""
+    if not can_work(user):
+        raise HTTPException(403, "Orbit and Worklog are not turned on for your account.")
     t = _topic(db, user, tid)
     if t.status == "filed" and t.issue_id and db.get(WorkIssue, t.issue_id):
         raise HTTPException(409, "This topic is already filed")

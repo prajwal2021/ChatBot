@@ -24,7 +24,7 @@ from sqlalchemy.orm import Session, load_only
 from .db import get_db
 from .models import Chatbot, SnArticle, SnArticleEvent, SnCategory, SpFeedback, SpReply, SpStat, User, now
 from .servicenow import INTERNAL
-from .users import actor, allowed_cats, current_user, fits, require_admin
+from .users import actor, allowed_cats, current_user, fits, manages
 
 public = APIRouter()                                          # no sign-in: the support site itself
 router = APIRouter(dependencies=[Depends(current_user)])      # the SMEs' side, inside KB Curation
@@ -692,11 +692,13 @@ class SupportIn(BaseModel):
 
 
 @router.put("/api/chatbots/{key}/support")
-def set_support(key: str, b: SupportIn, _: User = Depends(require_admin), db: Session = Depends(get_db)):
-    """Turn this knowledge base's public support site on or off."""
+def set_support(key: str, b: SupportIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """Turn this knowledge base's public support site on or off: admins and its KB owner."""
     bot = db.scalar(select(Chatbot).where(Chatbot.key == key))
-    if not bot:
+    if not bot or (allowed_cats(db, user, bot.id) == set()):
         raise HTTPException(404, "Knowledge base not found")
+    if not manages(user, bot.id):
+        raise HTTPException(403, "Only admins and the owner of this knowledge base can do this.")
     bot.support_on = b.on
     db.commit()
     return {"support_on": bot.support_on}

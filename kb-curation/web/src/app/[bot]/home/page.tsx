@@ -136,7 +136,7 @@ function Body({ d, bot }: { d: Home; bot: string }) {
         <dl className="mt-6 grid grid-cols-2 gap-x-8 gap-y-4 sm:grid-cols-4">
           {[
             ["Live articles", d.live.toLocaleString(), `of ${d.total.toLocaleString()} in all`],
-            ["Latest release", d.releases?.latest ? `v${d.releases.latest.number}` : "—", d.releases?.latest ? ago(d.releases.latest.at) : "admins see releases"],
+            ["Latest release", d.releases?.latest ? `v${d.releases.latest.number}` : "—", d.releases?.latest ? ago(d.releases.latest.at) : d.releases ? "no release yet" : "admins and the KB owner see releases"],
             cb?.direct ? ["Chatbot answers from", cb.entries.toLocaleString(), "published articles in the release"]
               : ["Chatbot KB", cb?.version ? `v${cb.version.number}` : "—", cb ? `${cb.entries.toLocaleString()} entries` : "for people with the whole KB"],
             cb?.direct ? ["Live chatbot", cb.source.feed_on ? "On" : "Off", cb.source.feed_on ? "takes each new release" : "not taking releases"]

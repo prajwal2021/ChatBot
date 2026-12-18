@@ -17,24 +17,24 @@ from sqlalchemy.orm import Session
 from . import ai, orbit_ai, work_core as core
 from .db import get_db
 from .models import User, now
-from .personal import pk_user
+from .users import work_user
 from .work_models import OrbitChat, OrbitFolder, OrbitMessage, OrbitSession, OrbitToken, WorkChange, WorkProject
 
 router = APIRouter(prefix="/api/orbit")
 
 
 @router.get("/overview")
-def overview(user: User = Depends(pk_user), db: Session = Depends(get_db)):
+def overview(user: User = Depends(work_user), db: Session = Depends(get_db)):
     return core.overview(db, user)
 
 
 @router.get("/people")
-def people(user: User = Depends(pk_user), db: Session = Depends(get_db)):
+def people(user: User = Depends(work_user), db: Session = Depends(get_db)):
     return [{"id": u.id, "name": u.name} for u in db.scalars(select(User).where(User.id != user.id).order_by(User.name))]
 
 
 @router.get("/search")
-def search(q: str, user: User = Depends(pk_user), db: Session = Depends(get_db)):
+def search(q: str, user: User = Depends(work_user), db: Session = Depends(get_db)):
     return core.search(db, user, q)
 
 
@@ -44,7 +44,7 @@ class LogIn(BaseModel):
 
 
 @router.post("/log")
-def log_work(b: LogIn, user: User = Depends(pk_user), db: Session = Depends(get_db)):
+def log_work(b: LogIn, user: User = Depends(work_user), db: Session = Depends(get_db)):
     """Tell Orbit what you did in plain words; the AI files it."""
     hint = core.get_project(db, user, b.project_id, "edit") if b.project_id else None
     ctx = core.Ctx(user, origin="app")
@@ -60,14 +60,14 @@ class UndoIn(BaseModel):
 
 
 @router.post("/undo")
-def undo(b: UndoIn, user: User = Depends(pk_user), db: Session = Depends(get_db)):
+def undo(b: UndoIn, user: User = Depends(work_user), db: Session = Depends(get_db)):
     n = core.undo(db, user, b.change_ids)
     db.commit()
     return {"undone": n}
 
 
 @router.get("/changes")
-def changes(project_id: int | None = None, issue_id: int | None = None, session_id: int | None = None, user: User = Depends(pk_user),
+def changes(project_id: int | None = None, issue_id: int | None = None, session_id: int | None = None, user: User = Depends(work_user),
             db: Session = Depends(get_db)):
     q = select(WorkChange).where(WorkChange.project_id.in_(core.visible_ids(user)) | (WorkChange.user_id == user.id))
     if project_id:
@@ -98,7 +98,7 @@ def session_dict(s: OrbitSession) -> dict:
 
 
 @router.get("/inbox")
-def inbox(status: str = "", user: User = Depends(pk_user), db: Session = Depends(get_db)):
+def inbox(status: str = "", user: User = Depends(work_user), db: Session = Depends(get_db)):
     q = select(OrbitSession).where(OrbitSession.user_id == user.id)
     if status:
         q = q.where(OrbitSession.status == status)
@@ -111,7 +111,7 @@ def inbox(status: str = "", user: User = Depends(pk_user), db: Session = Depends
 
 
 @router.get("/sessions/{sid}")
-def session(sid: int, user: User = Depends(pk_user), db: Session = Depends(get_db)):
+def session(sid: int, user: User = Depends(work_user), db: Session = Depends(get_db)):
     s = db.get(OrbitSession, sid)
     if not s or s.user_id != user.id:
         raise HTTPException(404, "Not found")
@@ -124,7 +124,7 @@ class ReadIn(BaseModel):
 
 
 @router.post("/sessions/read")
-def read_sessions(b: ReadIn, user: User = Depends(pk_user), db: Session = Depends(get_db)):
+def read_sessions(b: ReadIn, user: User = Depends(work_user), db: Session = Depends(get_db)):
     """Read these sessions now (picked from the Inbox, or read again), optionally into a given project."""
     if not ai.enabled():
         raise HTTPException(503, ai.off_message())
@@ -145,7 +145,7 @@ def read_sessions(b: ReadIn, user: User = Depends(pk_user), db: Session = Depend
 
 
 @router.post("/sessions/{sid}/undo")
-def undo_session(sid: int, user: User = Depends(pk_user), db: Session = Depends(get_db)):
+def undo_session(sid: int, user: User = Depends(work_user), db: Session = Depends(get_db)):
     s = db.get(OrbitSession, sid)
     if not s or s.user_id != user.id:
         raise HTTPException(404, "Not found")
@@ -157,7 +157,7 @@ def undo_session(sid: int, user: User = Depends(pk_user), db: Session = Depends(
 
 
 @router.delete("/sessions/{sid}")
-def delete_session(sid: int, keep_work: bool = True, user: User = Depends(pk_user), db: Session = Depends(get_db)):
+def delete_session(sid: int, keep_work: bool = True, user: User = Depends(work_user), db: Session = Depends(get_db)):
     """Forget a session: its text always; its changes too unless keep_work."""
     s = db.get(OrbitSession, sid)
     if not s or s.user_id != user.id:
@@ -172,7 +172,7 @@ def delete_session(sid: int, keep_work: bool = True, user: User = Depends(pk_use
 # ── memory out ────────────────────────────────────────────────────────────────
 
 @router.get("/memory", response_class=PlainTextResponse)
-def memory(project_id: int | None = None, team: bool = True, user: User = Depends(pk_user), db: Session = Depends(get_db)):
+def memory(project_id: int | None = None, team: bool = True, user: User = Depends(work_user), db: Session = Depends(get_db)):
     return core.memory(db, user, project_id, team)
 
 
@@ -213,7 +213,7 @@ def conversation_text(c: dict) -> str:
 
 
 @router.post("/import/claude-ai")
-async def import_claude_ai(file: UploadFile = File(...), user: User = Depends(pk_user), db: Session = Depends(get_db)):
+async def import_claude_ai(file: UploadFile = File(...), user: User = Depends(work_user), db: Session = Depends(get_db)):
     """Take a claude.ai export and list its conversations in the Inbox, waiting to be picked. Nothing is read yet."""
     raw = await file.read()
     if len(raw) > 200 * 1024 * 1024:
@@ -270,13 +270,13 @@ def msg_dict(m: OrbitMessage) -> dict:
 
 
 @router.get("/chats")
-def chats(user: User = Depends(pk_user), db: Session = Depends(get_db)):
+def chats(user: User = Depends(work_user), db: Session = Depends(get_db)):
     return [{"id": c.id, "title": c.title, "context": c.context, "updated_at": c.updated_at}
             for c in db.scalars(select(OrbitChat).where(OrbitChat.user_id == user.id).order_by(OrbitChat.updated_at.desc()).limit(100))]
 
 
 @router.post("/chats")
-def new_chat(b: ChatIn, user: User = Depends(pk_user), db: Session = Depends(get_db)):
+def new_chat(b: ChatIn, user: User = Depends(work_user), db: Session = Depends(get_db)):
     c = OrbitChat(user_id=user.id, title=b.title or "New chat", context=b.context or {})
     db.add(c)
     db.commit()
@@ -284,14 +284,14 @@ def new_chat(b: ChatIn, user: User = Depends(pk_user), db: Session = Depends(get
 
 
 @router.get("/chats/{cid}")
-def get_chat(cid: int, user: User = Depends(pk_user), db: Session = Depends(get_db)):
+def get_chat(cid: int, user: User = Depends(work_user), db: Session = Depends(get_db)):
     c = _chat(db, user, cid)
     ms = db.scalars(select(OrbitMessage).where(OrbitMessage.chat_id == cid).order_by(OrbitMessage.id)).all()
     return {"id": c.id, "title": c.title, "context": c.context, "messages": [msg_dict(m) for m in ms]}
 
 
 @router.patch("/chats/{cid}")
-def edit_chat(cid: int, b: ChatIn, user: User = Depends(pk_user), db: Session = Depends(get_db)):
+def edit_chat(cid: int, b: ChatIn, user: User = Depends(work_user), db: Session = Depends(get_db)):
     c = _chat(db, user, cid)
     c.context = b.context or {}
     if b.title:
@@ -301,14 +301,14 @@ def edit_chat(cid: int, b: ChatIn, user: User = Depends(pk_user), db: Session = 
 
 
 @router.delete("/chats/{cid}")
-def delete_chat(cid: int, user: User = Depends(pk_user), db: Session = Depends(get_db)):
+def delete_chat(cid: int, user: User = Depends(work_user), db: Session = Depends(get_db)):
     db.delete(_chat(db, user, cid))
     db.commit()
     return {"ok": True}
 
 
 @router.post("/chats/{cid}/messages")
-def send(cid: int, b: MsgIn, user: User = Depends(pk_user), db: Session = Depends(get_db)):
+def send(cid: int, b: MsgIn, user: User = Depends(work_user), db: Session = Depends(get_db)):
     c = _chat(db, user, cid)
     if not ai.enabled():
         raise HTTPException(503, ai.off_message())
@@ -330,7 +330,7 @@ class TokenIn(BaseModel):
 
 
 @router.get("/connect")
-def connect(user: User = Depends(pk_user), db: Session = Depends(get_db)):
+def connect(user: User = Depends(work_user), db: Session = Depends(get_db)):
     from .orbit_connect import api_base, web_base
     toks = db.scalars(select(OrbitToken).where(OrbitToken.user_id == user.id, OrbitToken.revoked.is_(False), OrbitToken.kind != "refresh")
                       .order_by(OrbitToken.created_at.desc())).all()
@@ -350,7 +350,7 @@ def connect(user: User = Depends(pk_user), db: Session = Depends(get_db)):
 
 
 @router.post("/tokens")
-def new_token(b: TokenIn, user: User = Depends(pk_user), db: Session = Depends(get_db)):
+def new_token(b: TokenIn, user: User = Depends(work_user), db: Session = Depends(get_db)):
     from .orbit_connect import issue
     raw, t = issue(db, user, "personal", b.name)
     db.commit()
@@ -358,7 +358,7 @@ def new_token(b: TokenIn, user: User = Depends(pk_user), db: Session = Depends(g
 
 
 @router.delete("/tokens/{tid}")
-def revoke_token(tid: int, user: User = Depends(pk_user), db: Session = Depends(get_db)):
+def revoke_token(tid: int, user: User = Depends(work_user), db: Session = Depends(get_db)):
     t = db.get(OrbitToken, tid)
     if not t or t.user_id != user.id:
         raise HTTPException(404, "Not found")
@@ -376,7 +376,7 @@ class FolderEdit(BaseModel):
 
 
 @router.patch("/folders/{fid}")
-def edit_folder(fid: int, b: FolderEdit, user: User = Depends(pk_user), db: Session = Depends(get_db)):
+def edit_folder(fid: int, b: FolderEdit, user: User = Depends(work_user), db: Session = Depends(get_db)):
     f = db.get(OrbitFolder, fid)
     if not f or f.user_id != user.id:
         raise HTTPException(404, "Not found")
@@ -391,7 +391,7 @@ def edit_folder(fid: int, b: FolderEdit, user: User = Depends(pk_user), db: Sess
 
 
 @router.delete("/folders/{fid}")
-def delete_folder(fid: int, user: User = Depends(pk_user), db: Session = Depends(get_db)):
+def delete_folder(fid: int, user: User = Depends(work_user), db: Session = Depends(get_db)):
     f = db.get(OrbitFolder, fid)
     if not f or f.user_id != user.id:
         raise HTTPException(404, "Not found")

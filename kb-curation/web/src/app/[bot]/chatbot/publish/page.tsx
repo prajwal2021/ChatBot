@@ -165,7 +165,7 @@ export default function ChatbotPublishPage() {
                 <Rocket className="size-4" /> {d.changes.length === 0 ? "Nothing new to publish" : `Publish version ${d.next_version}`}
               </Button>
             )}
-            <p className="mt-2 text-center text-xs text-muted">{admin ? "Creates a permanent, read-only version." : "Only admins can publish."}</p>
+            <p className="mt-2 text-center text-xs text-muted">{admin ? "Creates a permanent, read-only version." : "Only admins and the owner of this knowledge base can publish."}</p>
           </Card>
         </div>
       )}

@@ -25,7 +25,7 @@ from .cb_api import admin_bot, feed_auth, get_bot
 from .config import CHATBOT_FEED_TOKEN, SUPPORT_SITE_URL
 from .db import get_db
 from .models import Activity, CbSource, Chatbot, SnArticle, SnCategory, User, WebAgent
-from .users import actor, current_user
+from .users import actor, current_user, manages
 
 router = APIRouter(dependencies=[Depends(current_user)])
 feed = APIRouter()   # for the chatbot server, guarded by the feed token
@@ -177,7 +177,7 @@ def state(db: Session, bot: Chatbot, user: User | None = None) -> dict:
     return {"key": bot.key, "name": bot.name, "builtin": bot.key in BUILTIN, "direct": bool(bot.direct_feed), "agent": agent_dict(a),
             "feed_ready": bool(CHATBOT_FEED_TOKEN), "feed_on": bool(src and src.feed_on), "published": published or 0,
             "version": v.number if v else None, "entries": entries, "kb_chars": size, "full_kb": size <= FULL_KB_MAX_CHARS,
-            "url": public_url(bot.key), "live": live, "freshness": fresh, "is_admin": bool(user and user.is_admin)}
+            "url": public_url(bot.key), "live": live, "freshness": fresh, "is_admin": bool(user and manages(user, bot.id))}
 
 
 @router.get("/api/chatbots/{key}/web-agent")

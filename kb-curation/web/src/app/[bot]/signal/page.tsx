@@ -7,6 +7,7 @@ import { Badge, Button, Card, Drawer, Empty, ErrorNote, inputCls, Label, Loading
 import { api, useApi } from "@/lib/api";
 import { useUrlState } from "@/lib/url-state";
 import { ago, cn, dateTime, plural } from "@/lib/utils";
+import { useMe } from "@/lib/me";
 
 type Issue = { id: number; key: string; status: string; status_label: string; done: boolean; done_at: string | null; title: string };
 type Topic = {
@@ -149,6 +150,7 @@ function Inner() {
 
 function TopicDrawer({ id, onClose, onChanged, topics }: { id: number; onClose: () => void; onChanged: () => void; topics: Topic[] }) {
   const toast = useToast();
+  const orbit = !!useMe().data?.orbit;   // Worklog is not open to a KB owner
   const d = useApi<{ topic: Topic; items: Item[] }>(`/api/signal/topics/${id}`);
   const [filing, setFiling] = useState(false);
   const [dismissing, setDismissing] = useState(false);
@@ -171,8 +173,9 @@ function TopicDrawer({ id, onClose, onChanged, topics }: { id: number; onClose: 
           {t!.summary && <p className="text-[14px] text-neutral-700">{t!.summary}</p>}
 
           <div className="flex flex-wrap gap-2">
-            {t!.status === "open" && <Button variant="primary" size="sm" onClick={() => setFiling(true)}><ClipboardList className="size-3.5" /> File as a Worklog issue</Button>}
-            {t!.issue && <Link href={`/work/i/${t!.issue.key}`} className="inline-flex h-8 items-center gap-1.5 rounded-[10px] border border-line bg-white px-3 text-[13px] hover:bg-subtle">
+            {orbit && t!.status === "open" && <Button variant="primary" size="sm" onClick={() => setFiling(true)}><ClipboardList className="size-3.5" /> File as a Worklog issue</Button>}
+            {t!.issue && !orbit && <Badge tone="outline">{t!.issue.key} · {t!.issue.status_label}</Badge>}
+            {t!.issue && orbit && <Link href={`/work/i/${t!.issue.key}`} className="inline-flex h-8 items-center gap-1.5 rounded-[10px] border border-line bg-white px-3 text-[13px] hover:bg-subtle">
               {t!.issue.done ? <CircleCheck className="size-3.5 text-emerald-600" /> : <ExternalLink className="size-3.5" />} {t!.issue.key} · {t!.issue.status_label}</Link>}
             {t!.status === "open" && <Button size="sm" onClick={() => setDismissing(true)}><XCircle className="size-3.5" /> Dismiss</Button>}
             {t!.status === "dismissed" && <Button size="sm" onClick={() => act(`/api/signal/topics/${id}/status`, { status: "open" }, "Opened again")}><RotateCcw className="size-3.5" /> Open again</Button>}

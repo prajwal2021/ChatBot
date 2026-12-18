@@ -202,7 +202,7 @@ function OwnKb() {
           <Empty icon={<BookOpenCheck className="size-5" />} title="The chatbot KB is empty"
             action={d.is_admin ? <Button variant="primary" onClick={() => pick(false)} busy={busy === "load"}><FileUp className="size-4" /> Load the chatbot&apos;s Word document</Button> : undefined}>
             {d.is_admin ? "Load the Word document the chatbot uses today. Each \"If asked questions about …\" block becomes an entry, filed under a category and linked to KB Curation automatically."
-              : "An admin needs to load the chatbot's Word document first."}
+              : "An admin or the owner of this knowledge base needs to load the chatbot's Word document first."}
           </Empty>
         </Card>
       ) : (

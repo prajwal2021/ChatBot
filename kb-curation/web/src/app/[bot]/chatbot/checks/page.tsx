@@ -3,6 +3,7 @@ import { AlertTriangle, ArrowRight, CheckCircle2, CircleSlash, Loader2, Pencil, 
 import Link from "next/link";
 import { Suspense, useState } from "react";
 import { api, useApi } from "@/lib/api";
+import { runs, useMe } from "@/lib/me";
 import type { CbDraft, CbVersion } from "@/lib/cb";
 import type { GateQuestion, GateResult, GateRun, GateState } from "@/lib/gate";
 import { runLabel, unclear } from "@/lib/gate";
@@ -22,7 +23,7 @@ function Inner() {
   const [openRun, setOpenRun] = useUrlState("run");
   const st = useApi<GateState>(`/api/chatbots/${bot}/release-check`, 4000);
   const qs = useApi<GateQuestion[]>(`/api/chatbots/${bot}/release-check/questions`);
-  const admin = !!useApi<{ is_admin: boolean }>("/api/me").data?.is_admin;
+  const admin = runs(useMe().data, bot);   // admins and this KB's owner
   const [busy, setBusy] = useState(false);
   const s = st.data;
   const active = qs.data?.filter((q) => q.active).length ?? 0;
@@ -131,7 +132,7 @@ function PublishStep({ bot, s, admin, active, onDone }: { bot: string; s: GateSt
           <span className={stepCls(passed, false)}><Rocket className="size-3.5" /> 2. Publish</span>
         </div>
       </div>
-      {!admin ? <p className="mt-3 text-[13px] text-muted">An admin runs the check and publishes.</p>
+      {!admin ? <p className="mt-3 text-[13px] text-muted">An admin or the owner of this knowledge base runs the check and publishes.</p>
         : waiting ? (
           <p className="mt-3 flex items-center gap-2 text-[13px]"><Loader2 className="size-4 animate-spin text-blue-600" /> Checking. Version {d.next_version} is published as soon as the check passes; if it doesn&apos;t pass, nothing is published.</p>
         ) : s.running ? (

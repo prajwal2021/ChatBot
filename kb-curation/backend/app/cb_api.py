@@ -15,7 +15,7 @@ from .config import CHATBOT_FEED_TOKEN, SUPPORT_SITE_URL
 from .db import get_db
 from .diffing import word_diff
 from .models import Activity, CbCategory, CbEntry, CbEntryEvent, CbSource, CbVersion, Chatbot, SnArticle, SnCategory, SpFeedback, User
-from .users import actor, allowed_cats, current_user
+from .users import actor, allowed_cats, current_user, manages
 
 router = APIRouter(dependencies=[Depends(current_user)])
 feed = APIRouter()   # for the live chatbot, not for people: guarded by CHATBOT_FEED_TOKEN instead of a sign-in
@@ -34,8 +34,9 @@ def get_bot(key: str, user: User = Depends(current_user), db: Session = Depends(
 
 
 def admin_bot(bot: Chatbot = Depends(get_bot), user: User = Depends(current_user)) -> Chatbot:
-    if not user.is_admin:
-        raise HTTPException(403, "Only admins can do this.")
+    """The KB, for what only its runner may do: admins and its KB owner (users.manages)."""
+    if not manages(user, bot.id):
+        raise HTTPException(403, "Only admins and the owner of this knowledge base can do this.")
     return bot
 
 
@@ -91,7 +92,7 @@ def overview(bot: Chatbot = Depends(get_bot), user: User = Depends(current_user)
             "categories": db.scalar(select(func.count()).select_from(CbCategory).where(CbCategory.chatbot_id == bot.id)) or 0,
             "imported": {"at": imp.created_at, "by": imp.actor, **(imp.detail or {})} if imp else None,
             "published": {"number": v.number, "created_at": v.created_at, "created_by": v.created_by} if v else None,
-            "unpublished": len(d["changes"]), "is_admin": bool(user.is_admin), "source": cb.source_state(db, bot)}
+            "unpublished": len(d["changes"]), "is_admin": manages(user, bot.id), "source": cb.source_state(db, bot)}
 
 
 @router.post("/api/chatbots/{key}/chatbot/import")
@@ -434,7 +435,7 @@ class FeedIn(BaseModel):
 @router.get("/api/chatbots/{key}/chatbot/feed")
 def feed_state(bot: Chatbot = Depends(get_bot), user: User = Depends(current_user), db: Session = Depends(get_db)):
     """The switch as the Release page shows it for a chatbot that reads the knowledge base itself."""
-    return {**cb.source_state(db, bot), "is_admin": bool(user.is_admin)}
+    return {**cb.source_state(db, bot), "is_admin": manages(user, bot.id)}
 
 
 @router.get("/api/chatbots/{key}/chatbot/direct")
@@ -443,7 +444,7 @@ def direct_kb(category: str = "", q: str = "", audience: str = "external", bot: 
     if not bot.direct_feed:
         raise HTTPException(404, "This chatbot has a chatbot knowledge base of its own.")
     v = sn.latest(db, bot)
-    return {**cb.direct_kb(v, category, q, audience), "state": {**cb.source_state(db, bot), "is_admin": bool(user.is_admin)},
+    return {**cb.direct_kb(v, category, q, audience), "state": {**cb.source_state(db, bot), "is_admin": manages(user, bot.id)},
             "release": {"number": v.number, "at": v.created_at.isoformat(), "by": v.created_by} if v else None}
 
 

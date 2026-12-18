@@ -11,7 +11,7 @@ import { ToastProvider, useToast } from "@/components/ui";
 import { AskOrbit } from "./ask";
 import { CreateIssue } from "./bits";
 
-type Me = { name: string; is_admin: boolean; personal_kb: boolean; pk_only: boolean };
+type Me = { name: string; is_admin: boolean; personal_kb: boolean; pk_only: boolean; orbit: boolean };
 
 const NAV_ON = "bg-brand text-white";
 const NAV_OFF = "text-neutral-300 hover:bg-white/10 hover:text-white";
@@ -38,6 +38,7 @@ function Inner({ children }: { children: ReactNode }) {
   const [meOpen, setMeOpen] = useState(false);
   const meRef = useRef<HTMLDivElement>(null);
   const [find, setFind] = useState("");
+  useEffect(() => { if (me && !me.orbit) router.replace(me.pk_only ? "/personal" : "/"); }, [me, router]);   // not theirs (a KB owner)
 
   useEffect(() => {
     const h = (e: MouseEvent) => { if (meRef.current && !meRef.current.contains(e.target as Node)) setMeOpen(false); };

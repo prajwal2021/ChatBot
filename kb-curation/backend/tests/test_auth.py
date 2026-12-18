@@ -33,8 +33,12 @@ class FakeDB:
     def delete(self, obj) -> None:
         self.deleted.append(obj)
 
-    def execute(self, stmt) -> None:
+    def execute(self, stmt):
         self.executed.append(stmt)
+        return self
+
+    def all(self) -> list:  # no knowledge bases
+        return []
 
     def commit(self) -> None:
         pass
@@ -72,13 +76,14 @@ def test_routes_need_login() -> None:
 def test_only_login_is_public() -> None:
     from app.personal import pk_user
     from app.team import team_user
+    from app.users import work_user
 
-    def needs_login(r: APIRoute) -> bool:                   # pk_user depends on current_user, team_user on pk_user
-        return any(d.call in (current_user, pk_user, team_user) for d in r.dependant.dependencies)
+    def needs_login(r: APIRoute) -> bool:                   # pk_user/work_user depend on current_user, team_user on pk_user
+        return any(d.call in (current_user, pk_user, team_user, work_user) for d in r.dependant.dependencies)
 
-    # routes added straight on `app` are the only ones outside the locked router
+    # routes added straight on `app` are the only ones outside the locked router; "forgot password" only notifies admins
     direct = [r for r in app.routes if isinstance(r, APIRoute)]
-    assert {r.path for r in direct if not needs_login(r)} == {"/api/login"}
+    assert {r.path for r in direct if not needs_login(r)} == {"/api/login", "/api/password-help"}
     locked = [r for r in api.routes if isinstance(r, APIRoute)]
     assert len(locked) >= 44 and all(needs_login(r) for r in locked)  # >= 44 so an empty list can't pass
 
@@ -114,7 +119,7 @@ def test_wrong_password_and_unknown_name_look_the_same(jane: User) -> None:
 def test_login_sets_httponly_cookie_and_stores_only_the_hash(jane: User) -> None:
     db = FakeDB(user=jane)
     r = client_with(db).post("/api/login", json={"name": "jane doe", "password": "correct horse"})
-    assert r.status_code == 200 and r.json() == {"name": "Jane Doe"}
+    assert r.status_code == 200 and r.json() == {"name": "Jane Doe", "must_change_password": False}
     cookie = r.headers["set-cookie"]
     assert "kb_session=" in cookie and "HttpOnly" in cookie and "samesite=lax" in cookie.lower()
     token = r.cookies["kb_session"]
@@ -126,8 +131,11 @@ def test_login_sets_httponly_cookie_and_stores_only_the_hash(jane: User) -> None
 def test_valid_session_gives_me(jane: User) -> None:
     s = LoginSession(token_hash=token_hash("tok"), user_id=1, expires_at=now() + timedelta(days=1))
     r = client_with(FakeDB(user=jane, session=s), "tok").get("/api/me")
-    assert r.status_code == 200 and r.json() == {"id": 1, "name": "Jane Doe", "is_admin": False, "personal_kb": True,
-                                          "pk_can_create": True, "team_role": None, "pk_only": True}   # no curation access: Personal KB only
+    me = r.json()
+    assert r.status_code == 200 and {k: me[k] for k in ("id", "name", "is_admin", "personal_kb", "pk_can_create", "team_role", "pk_only")} == {
+        "id": 1, "name": "Jane Doe", "is_admin": False, "personal_kb": True, "pk_can_create": True, "team_role": None,
+        "pk_only": True}   # no curation access: Personal KB only
+    assert me["orbit"] is True and me["owns"] == [] and me["kbs"] == [] and me["must_change_password"] is False
 
 
 def test_expired_session_is_refused_and_removed(jane: User) -> None:

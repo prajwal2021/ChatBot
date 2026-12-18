@@ -29,7 +29,7 @@ from .config import PUBLIC_API_BASE, PUBLIC_WEB_BASE, WEB_ORIGIN
 from .db import get_db
 from .models import User, now
 from .work_models import OrbitFolder, OrbitOAuthClient, OrbitOAuthCode, OrbitSession, OrbitToken
-from .personal import pk_user
+from .users import can_work, work_user
 
 router = APIRouter()               # /mcp, /.well-known/*, /oauth/*  (outside /api, as OAuth clients expect)
 api = APIRouter(prefix="/api/orbit")
@@ -75,7 +75,7 @@ def token_user(request: Request, db: Session = Depends(get_db)) -> User:
     if not t or t.revoked or t.kind == "refresh" or (t.expires_at and t.expires_at < now()):
         raise HTTPException(401, "Sign in to Orbit, or send an Orbit token.", headers=_challenge())
     user = db.get(User, t.user_id)
-    if not user or not (user.is_admin or user.personal_kb):
+    if not user or not can_work(user):
         raise HTTPException(403, "Orbit is not turned on for this account.")
     if not t.last_used_at or (now() - t.last_used_at).total_seconds() > 300:
         t.last_used_at = now()
@@ -246,7 +246,7 @@ class ApproveIn(BaseModel):
 
 
 @api.get("/oauth/client")
-def oauth_client(client_id: str, redirect_uri: str, user: User = Depends(pk_user), db: Session = Depends(get_db)):
+def oauth_client(client_id: str, redirect_uri: str, user: User = Depends(work_user), db: Session = Depends(get_db)):
     c = _client(db, client_id, redirect_uri)
     if c is None:
         raise HTTPException(400, "This sign-in link isn't valid any more. Start again from Claude.")
@@ -254,7 +254,7 @@ def oauth_client(client_id: str, redirect_uri: str, user: User = Depends(pk_user
 
 
 @api.post("/oauth/approve")
-def approve(b: ApproveIn, user: User = Depends(pk_user), db: Session = Depends(get_db)):
+def approve(b: ApproveIn, user: User = Depends(work_user), db: Session = Depends(get_db)):
     c = _client(db, b.client_id, b.redirect_uri)
     if c is None:
         raise HTTPException(400, "This sign-in link isn't valid any more. Start again from Claude.")

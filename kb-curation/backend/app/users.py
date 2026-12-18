@@ -11,8 +11,8 @@ import hmac
 import secrets
 import sys
 
-from fastapi import Cookie, Depends, HTTPException
-from sqlalchemy import delete, func, select, true
+from fastapi import Cookie, Depends, HTTPException, Request
+from sqlalchemy import delete, func, or_, select, true
 from sqlalchemy.orm import Session
 
 from .db import get_db
@@ -20,6 +20,15 @@ from .models import LoginSession, SnArticle, SnCategory, User, now
 from .servicenow import descendants
 
 MIN_PASSWORD = 8
+
+# What a person is, platform-wide. The KBs they open are still kb_ids / cat_ids.
+#   admin     everything, every KB, users, Orbit & Worklog
+#   kb_owner  only their knowledge bases (kb_ids), which they run end to end: review, release, publish, the
+#             chatbot and support site settings. Personal KB if it is switched on. No Orbit, Worklog, Team KB or users.
+#   member    what their switches give: KBs or categories to review (admins release), Personal KB, Orbit & Worklog
+ROLES = ("admin", "kb_owner", "member")
+# Routes someone with must_change_password may still call: who they are, change it, sign out.
+PASSWORD_FIRST = ("/api/me", "/api/me/password", "/api/logout")
 # scrypt cost: ~50 ms per hash, slow enough to make guessing billions of passwords impractical
 N, R, P = 2**14, 8, 1
 
@@ -53,6 +62,13 @@ def add_user_columns(con) -> None:
     con.exec_driver_sql("ALTER TABLE users ADD COLUMN IF NOT EXISTS personal_kb BOOLEAN NOT NULL DEFAULT true")
     con.exec_driver_sql("ALTER TABLE users ADD COLUMN IF NOT EXISTS pk_can_create BOOLEAN NOT NULL DEFAULT true")
     con.exec_driver_sql("ALTER TABLE users ADD COLUMN IF NOT EXISTS team_role VARCHAR(10)")
+    con.exec_driver_sql("ALTER TABLE users ADD COLUMN IF NOT EXISTS role VARCHAR(12)")
+    con.exec_driver_sql("UPDATE users SET role = CASE WHEN is_admin THEN 'admin' ELSE 'member' END WHERE role IS NULL")
+    con.exec_driver_sql("ALTER TABLE users ALTER COLUMN role SET DEFAULT 'member'")
+    con.exec_driver_sql("ALTER TABLE users ALTER COLUMN role SET NOT NULL")
+    con.exec_driver_sql("ALTER TABLE users ADD COLUMN IF NOT EXISTS email VARCHAR(200)")
+    con.exec_driver_sql("CREATE UNIQUE INDEX IF NOT EXISTS users_email_lower ON users (lower(email))")
+    con.exec_driver_sql("ALTER TABLE users ADD COLUMN IF NOT EXISTS must_change_password BOOLEAN NOT NULL DEFAULT false")
 
 
 def token_hash(token: str) -> str:
@@ -61,12 +77,41 @@ def token_hash(token: str) -> str:
 
 
 def find_user(db: Session, name: str) -> User | None:
-    """Look up a user by name, ignoring case ('jane doe' finds 'Jane Doe')."""
-    return db.scalar(select(User).where(func.lower(User.name) == name.strip().lower()))
+    """Look up a user by name or email, ignoring case ('jane doe' finds 'Jane Doe')."""
+    n = name.strip().lower()
+    return db.scalar(select(User).where(or_(func.lower(User.name) == n, func.lower(User.email) == n)).limit(1))
 
 
-def current_user(kb_session: str | None = Cookie(default=None), db: Session = Depends(get_db)) -> User:
-    """The signed-in user, from the session cookie. 401 when missing, unknown or expired."""
+def is_kb_owner(user: User) -> bool:
+    return user.role == "kb_owner" and not user.is_admin
+
+
+def manages(user: User, bot_id: int) -> bool:
+    """May run this knowledge base end to end (release, publish, its chatbot and support site): admins, and a KB
+    owner for the KBs they own."""
+    return bool(user.is_admin or (is_kb_owner(user) and bot_id in (user.kb_ids or [])))
+
+
+def can_work(user: User) -> bool:
+    """May open Orbit & Worklog: admins, and members with Personal KB on. Never a KB owner."""
+    return bool(user.is_admin or (user.personal_kb and not is_kb_owner(user)))
+
+
+def set_role(user: User, role: str) -> None:
+    """Make `user` an admin, KB owner or member; is_admin follows. A KB owner has no category grants (they own whole
+    KBs) and is not on the dev team."""
+    if role not in ROLES:
+        raise HTTPException(400, "Unknown role.")
+    user.role = role
+    user.is_admin = role == "admin"
+    if role == "kb_owner":
+        user.cat_ids = []
+        user.team_role = None
+
+
+def current_user(request: Request, kb_session: str | None = Cookie(default=None), db: Session = Depends(get_db)) -> User:
+    """The signed-in user, from the session cookie. 401 when missing, unknown or expired. Someone whose password an
+    admin set gets 403 everywhere but PASSWORD_FIRST until they choose their own."""
     s = db.get(LoginSession, token_hash(kb_session)) if kb_session else None
     if s and s.expires_at < now():
         db.delete(s)
@@ -75,6 +120,8 @@ def current_user(kb_session: str | None = Cookie(default=None), db: Session = De
     user = db.get(User, s.user_id) if s else None
     if not user:
         raise HTTPException(401, "Please sign in")
+    if user.must_change_password and request.url.path not in PASSWORD_FIRST:
+        raise HTTPException(403, "Choose a new password first.")
     return user
 
 
@@ -95,6 +142,13 @@ def fits(cats: set[int] | None, *cat_ids: int | None) -> bool:
 def article_in(cats: set[int] | None):
     """SQL filter: articles whose category, or proposed category, the user may open."""
     return true() if cats is None else SnArticle.category_id.in_(cats) | SnArticle.p_category_id.in_(cats)
+
+
+def work_user(user: User = Depends(current_user)) -> User:
+    """The signed-in user, if Orbit & Worklog are open to them (see can_work)."""
+    if not can_work(user):
+        raise HTTPException(403, "Orbit and Worklog are not turned on for your account.")
+    return user
 
 
 def require_admin(user: User = Depends(current_user)) -> User:
@@ -135,11 +189,12 @@ def add_user(name: str) -> None:
         user = find_user(db, name)
         if user:
             user.password_hash = hash_password(pw)
-            user.is_admin = True  # the CLI is the way back in after a lockout
+            set_role(user, "admin")  # the CLI is the way back in after a lockout
+            user.must_change_password = False
             db.execute(delete(LoginSession).where(LoginSession.user_id == user.id))  # signed out everywhere
             msg = f"Password reset for {user.name} (admin)"
         else:
-            db.add(User(name=name, password_hash=hash_password(pw), is_admin=True))
+            db.add(User(name=name, password_hash=hash_password(pw), is_admin=True, role="admin"))
             msg = f"Added {name} (admin)"
         db.commit()
     print(msg)

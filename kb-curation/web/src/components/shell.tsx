@@ -1,6 +1,8 @@
 "use client";
 import { NoticeBell } from "@/components/notices";
-import { BookOpenCheck, ChartColumn, Check, ChevronDown, ChevronsUpDown, GitCompareArrows, Globe, History, Info, Link2, ListChecks, LogOut, Plus, Rocket, Settings, UserRound, Users, Bot as BotIcon, ExternalLink, LayoutDashboard, LayoutGrid, LifeBuoy, Lock, MessagesSquare, Orbit, Radar, ShieldCheck, Waypoints, Search, Phone, MessageSquareText } from "lucide-react";
+import { ProfileMenu } from "@/components/account";
+import { runs, useMe } from "@/lib/me";
+import { BookOpenCheck, ChartColumn, Check, ChevronsUpDown, GitCompareArrows, Globe, History, Info, Link2, ListChecks, Plus, Rocket, Users, Bot as BotIcon, ExternalLink, LayoutDashboard, LayoutGrid, LifeBuoy, Lock, MessagesSquare, Orbit, Radar, ShieldCheck, Waypoints, Search, Phone, MessageSquareText } from "lucide-react";
 import Link from "next/link";
 import { useParams, usePathname, useRouter } from "next/navigation";
 import { useEffect, useRef, useState, type ReactNode } from "react";
@@ -11,7 +13,7 @@ import { TryChatProvider } from "./try-chat";
 
 type Bot = { key: string; name: string; description: string; waiting: number; sn_waiting?: number; cb_waiting?: number; sn_unreleased?: number; cb_unpublished?: number; direct_feed?: boolean; whole?: boolean; support_on?: boolean; fb_open?: number };
 
-const NAV: { group?: string; items: { href: string; label: string; icon: typeof Globe; badge?: "web" | "sn" | "cb" | "rel" | "pub" | "fb"; exact?: boolean; admin?: boolean; whole?: boolean }[] }[] = [
+const NAV: { group?: string; items: { href: string; label: string; icon: typeof Globe; badge?: "web" | "sn" | "cb" | "rel" | "pub" | "fb"; exact?: boolean; admin?: boolean; owner?: boolean; whole?: boolean }[] }[] = [
   // Previous architecture, hidden for now:
   /*
   { items: [{ href: "", label: "Overview", icon: LayoutDashboard }] },
@@ -37,7 +39,7 @@ const NAV: { group?: string; items: { href: string; label: string; icon: typeof 
     { href: "/map", label: "Knowledge Map", icon: Waypoints },
     { href: "/servicenow/web-pages", label: "Web pages", icon: Globe },
     { href: "/servicenow/changes", label: "Page changes", icon: GitCompareArrows },
-    { href: "/servicenow/publish", label: "Release", icon: Rocket, badge: "rel", admin: true },
+    { href: "/servicenow/publish", label: "Release", icon: Rocket, badge: "rel", owner: true },
     { href: "/history", label: "History", icon: History },
     { href: "/feedback", label: "Feedback", icon: MessagesSquare, badge: "fb" },
     { href: "/support-site", label: "Support site", icon: LifeBuoy },
@@ -71,20 +73,13 @@ export function Shell({ children }: { children: ReactNode }) {
   const { data: bots, reload } = useApi<Bot[]>("/api/chatbots", 8000);
   const [open, setOpen] = useState(false);
   const [adding, setAdding] = useState(false);
-  const [meOpen, setMeOpen] = useState(false);
-  const meMenu = useRef<HTMLDivElement>(null);
-  const { data: me } = useApi<{ name: string; is_admin: boolean; personal_kb: boolean; pk_only: boolean }>("/api/me");
+  const { data: me } = useMe();
   const menu = useRef<HTMLDivElement>(null);
   const current = bots?.find((b) => b.key === bot);
 
-  const logout = async () => {
-    try { await api("/api/logout", { body: {} }); } catch { /* signed out already: still go to the login page */ }
-    router.replace("/login");
-  };
   useEffect(() => {
     const h = (e: MouseEvent) => {
       if (menu.current && !menu.current.contains(e.target as Node)) setOpen(false);
-      if (meMenu.current && !meMenu.current.contains(e.target as Node)) setMeOpen(false);
     };
     window.addEventListener("mousedown", h);
     return () => window.removeEventListener("mousedown", h);
@@ -144,7 +139,7 @@ export function Shell({ children }: { children: ReactNode }) {
           {NAV.filter((g) => g.group !== "Chatbot" || current?.whole !== false).map((g) => (g.group === "Chatbot" && current?.direct_feed ? { ...g, items: g.items.filter((it) => ["/chatbot", "/chatbot/web", "/chatbot/voice"].includes(it.href)) } : g)).map((g, gi) => (
             <div key={gi} className="mt-3">
               {g.group && <div className="px-2.5 pb-1 text-[11px] font-medium uppercase tracking-wider text-neutral-500">{g.group}</div>}
-              {g.items.filter((it) => (!it.admin || me?.is_admin) && (!it.whole || current?.whole !== false)).map((it) => {
+              {g.items.filter((it) => (!it.admin || me?.is_admin) && (!it.owner || runs(me, bot)) && (!it.whole || current?.whole !== false)).map((it) => {
                 const href = `/${bot}${it.href}`;
                 const active = it.href === "" || it.exact ? path === href : path.startsWith(href);
                 const count = it.badge === "web" ? current?.waiting : it.badge === "sn" ? current?.sn_waiting : it.badge === "cb" ? current?.cb_waiting
@@ -167,7 +162,7 @@ export function Shell({ children }: { children: ReactNode }) {
           )}
         </nav>
 
-        {me?.personal_kb && (
+        {me?.orbit && (
           <Link href="/work" className={cn("mx-3 mb-0.5 flex h-8 items-center gap-2.5 rounded-lg px-2.5 text-[13px] font-medium", NAV_OFF)}>
             <Orbit className="size-4" strokeWidth={1.8} /> Orbit &amp; Worklog
           </Link>
@@ -187,22 +182,8 @@ export function Shell({ children }: { children: ReactNode }) {
           <Info className="size-4" strokeWidth={1.8} /> How it works
         </Link>
 
-        <div className="relative border-t border-white/10 p-3" ref={meMenu}>
-          {meOpen && (
-            <div className="rise absolute bottom-full left-3 right-3 z-30 mb-1 rounded-xl border border-line bg-white p-1 text-ink shadow-lg">
-              <Link href={`/${bot}/settings`} onClick={() => setMeOpen(false)} className="flex items-center gap-2 rounded-lg px-2 py-1.5 text-[13px] hover:bg-neutral-100">
-                <Settings className="size-3.5" /> Settings
-              </Link>
-              <button onClick={logout} className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-[13px] hover:bg-neutral-100">
-                <LogOut className="size-3.5" /> Log out
-              </button>
-            </div>
-          )}
-          <button onClick={() => setMeOpen((o) => !o)} aria-expanded={meOpen} className={cn("flex h-9 w-full items-center gap-2.5 rounded-lg px-2.5 text-left text-[13px] text-white hover:bg-white/10", path.endsWith("/settings") && "bg-white/10")}>
-            <span className="flex size-6 items-center justify-center rounded-full bg-white/10 text-neutral-300"><UserRound className="size-3.5" /></span>
-            <span className="min-w-0 flex-1 truncate font-medium">{me?.name}</span>
-            <ChevronDown className="size-3.5 text-neutral-400" />
-          </button>
+        <div className="border-t border-white/10 p-2">
+          <ProfileMenu settings={`/${bot}/settings`} up wide />
         </div>
       </aside>
 

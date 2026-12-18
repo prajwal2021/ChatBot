@@ -12,7 +12,7 @@ from typing import Literal
 
 from fastapi import APIRouter, Cookie, Depends, FastAPI, HTTPException, Query, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.orm import Session
 
@@ -24,7 +24,8 @@ from .diffing import line_diff
 from .pipeline import record
 from .models import (Activity, Category, Chatbot, Comment, CrawlRun, Entry, EntryEvent, KbVersion, LoginSession, Page, PageEvent,
                      PkProject, PkSource, ScopeTopic, SnArticle, SnCategory, Source, User, now)
-from .users import (MIN_PASSWORD, actor, add_user_columns, allowed_cats, article_in, current_user, find_user,
+from .users import (MIN_PASSWORD, ROLES, actor, add_user_columns, allowed_cats, article_in, can_work, current_user, find_user,
+                    manages, set_role,
                     hash_password, owned, require_admin, token_hash, verify_password)
 
 QUEUE = ("new", "changed", "removal")
@@ -217,7 +218,32 @@ def login(b: LoginIn, request: Request, response: Response, db: Session = Depend
     db.commit()
     response.set_cookie(COOKIE, token, max_age=int(SESSION_LIFE.total_seconds()), httponly=True, samesite="lax",
                         secure=WEB_ORIGIN.startswith("https"))
-    return {"name": user.name}
+    return {"name": user.name, "must_change_password": bool(user.must_change_password)}
+
+
+class PasswordHelpIn(BaseModel):
+    name: str = Field(min_length=1, max_length=200)
+
+
+@app.post("/api/password-help")
+def password_help(b: PasswordHelpIn, request: Request, db: Session = Depends(get_db)):
+    """"Forgot your password?" on the sign-in page. There is no email, so the admins get a notice and set a new one in
+    Users. The answer is the same whether or not the name exists, so this can't be used to find out who has an account."""
+    ip = (request.headers.get("x-forwarded-for") or (request.client.host if request.client else "")).split(",")[-1].strip()
+    keys = [f"help:{ip}"]
+    if _login_blocked(keys):
+        raise HTTPException(429, "Too many requests. Wait 10 minutes and try again.")
+    with _login_lock:
+        _login_fails.setdefault(keys[0], []).append(time.time())   # counts toward the same limit as wrong passwords
+    user = find_user(db, b.name)
+    if user:
+        admins = db.scalars(select(User.id).where(User.is_admin.is_(True), User.id != user.id)).all()
+        notices.send(db, admins, "password_help", f"{user.name} forgot their password",
+                     "Open Users, choose them and set a new password. They will be asked to change it when they sign in.",
+                     f"/{db.scalar(select(Chatbot.key).order_by(Chatbot.id).limit(1)) or ''}/users?open={user.id}",
+                     key=f"pwhelp:{user.id}:{now().date().isoformat()}")
+        db.commit()
+    return {"ok": True}
 
 
 @api.post("/api/logout")
@@ -230,13 +256,18 @@ def logout(response: Response, kb_session: str | None = Cookie(default=None), db
 
 
 @api.get("/api/me")
-def me(user: User = Depends(current_user)):
+def me(user: User = Depends(current_user), db: Session = Depends(get_db)):
     """Who is signed in. The Personal KB switches are what applies (an admin has both); pk_only: Personal KB is all
-    they can use, so sign-in takes them straight there."""
+    they can use, so sign-in takes them straight there. orbit: Orbit & Worklog are open to them. owns: the keys of the
+    knowledge bases they run end to end (every KB for an admin). must_change_password: Settings before anything else."""
     pk = bool(user.is_admin or user.personal_kb)
-    return {"id": user.id, "name": user.name, "is_admin": bool(user.is_admin), "personal_kb": pk,
-            "pk_can_create": bool(user.is_admin or user.pk_can_create), "team_role": user.team_role if pk else None,
-            "pk_only": pk and not user.is_admin and not user.kb_ids and not user.cat_ids}
+    bots = db.execute(select(Chatbot.id, Chatbot.key, Chatbot.name).order_by(Chatbot.id)).all()
+    return {"id": user.id, "name": user.name, "email": user.email, "role": user.role, "is_admin": bool(user.is_admin),
+            "personal_kb": pk, "pk_can_create": bool(user.is_admin or user.pk_can_create), "team_role": user.team_role if pk else None,
+            "pk_only": pk and not user.is_admin and not user.kb_ids and not user.cat_ids, "orbit": can_work(user),
+            "owns": [k for i, k, _ in bots if manages(user, i)],
+            "kbs": [{"key": k, "name": n, "whole": allowed_cats(db, user, i) is None} for i, k, n in bots if allowed_cats(db, user, i) != set()],
+            "must_change_password": bool(user.must_change_password), "created_at": user.created_at}
 
 
 @api.post("/api/me/password")
@@ -246,7 +277,10 @@ def change_password(b: PasswordIn, user: User = Depends(current_user), kb_sessio
         raise HTTPException(400, "Current password is wrong")
     if len(b.new) < MIN_PASSWORD:
         raise HTTPException(400, f"New password must be at least {MIN_PASSWORD} characters")
+    if b.new == b.current:
+        raise HTTPException(400, "Choose a password different from the current one")
     user.password_hash = hash_password(b.new)
+    user.must_change_password = False
     # sign out the user's other browsers; this one stays signed in
     db.execute(delete(LoginSession).where(LoginSession.user_id == user.id,
                                           LoginSession.token_hash != token_hash(kb_session or "")))
@@ -345,11 +379,16 @@ def chatbots(user: User = Depends(current_user), db: Session = Depends(get_db)):
     return out
 
 
+PAGE_NAMES = {"login", "map", "search", "personal", "work", "orbit", "settings", "support"}
+
+
 @api.post("/api/chatbots")
 def add_chatbot(b: ChatbotIn, user: User = Depends(require_admin), db: Session = Depends(get_db)):
     key = re.sub(r"[^a-z0-9]+", "-", (b.key or b.name).lower()).strip("-")[:40]
     if not key:
         raise HTTPException(400, "Give the chatbot a name.")
+    if key in PAGE_NAMES:                     # the web app's own top-level pages (next.config.ts): a KB there could not be opened
+        raise HTTPException(400, "That name is taken by a page of the app. Choose another.")
     if db.scalar(select(Chatbot).where(Chatbot.key == key)):
         raise HTTPException(400, "A chatbot with that name already exists.")
     bad = [u for u in b.urls if u.strip() and not canon(u)]
@@ -1081,9 +1120,14 @@ def sync_document(bot: Chatbot = Depends(get_bot), db: Session = Depends(get_db)
 TeamRole = Literal["member", "manager"]
 
 
+Role = Literal["admin", "kb_owner", "member"]
+
+
 class NewUserIn(BaseModel):
     name: str
+    email: str | None = None
     password: str
+    role: Role | None = None          # wins over is_admin when sent
     is_admin: bool = False
     kb_ids: list[int] = []
     cat_ids: list[int] = []
@@ -1093,6 +1137,8 @@ class NewUserIn(BaseModel):
 
 
 class UserIn(BaseModel):
+    role: Role | None = None
+    email: str | None = None          # applied only when sent: "" clears it
     is_admin: bool | None = None
     kb_ids: list[int] | None = None
     cat_ids: list[int] | None = None
@@ -1103,9 +1149,22 @@ class UserIn(BaseModel):
 
 
 def user_dict(u: User) -> dict:
-    return {"id": u.id, "name": u.name, "is_admin": bool(u.is_admin), "kb_ids": u.kb_ids or [], "cat_ids": u.cat_ids or [],
-            "personal_kb": bool(u.personal_kb), "pk_can_create": bool(u.pk_can_create), "team_role": u.team_role,
-            "created_at": u.created_at}
+    return {"id": u.id, "name": u.name, "email": u.email, "role": u.role, "is_admin": bool(u.is_admin), "kb_ids": u.kb_ids or [],
+            "cat_ids": u.cat_ids or [], "personal_kb": bool(u.personal_kb), "pk_can_create": bool(u.pk_can_create),
+            "team_role": u.team_role, "must_change_password": bool(u.must_change_password), "created_at": u.created_at}
+
+
+def _email(db: Session, email: str | None, uid: int | None = None) -> str | None:
+    """A cleaned email, None for blank, or 400 when it is malformed or another person (or name) already signs in with it."""
+    e = (email or "").strip().lower()
+    if not e:
+        return None
+    if len(e) > 200 or not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", e):
+        raise HTTPException(400, "That email doesn't look right.")
+    other = find_user(db, e)
+    if other and other.id != uid:
+        raise HTTPException(400, "Someone already signs in with that email.")
+    return e
 
 
 def _kb_ids(db: Session, ids: list[int]) -> list[int]:
@@ -1152,9 +1211,11 @@ def create_user(b: NewUserIn, _: User = Depends(require_admin), db: Session = De
         raise HTTPException(400, "A user with that name already exists.")
     if len(b.password) < MIN_PASSWORD:
         raise HTTPException(400, f"Password must be at least {MIN_PASSWORD} characters.")
-    u = User(name=name, password_hash=hash_password(b.password), is_admin=b.is_admin, kb_ids=_kb_ids(db, b.kb_ids),
+    u = User(name=name, email=_email(db, b.email), password_hash=hash_password(b.password), kb_ids=_kb_ids(db, b.kb_ids),
              cat_ids=_cat_ids(db, b.cat_ids), personal_kb=b.personal_kb, pk_can_create=b.pk_can_create,
-             team_role=b.team_role if b.is_admin or b.personal_kb else None)   # Team KB lives inside Personal KB
+             team_role=b.team_role if b.is_admin or b.personal_kb else None,   # Team KB lives inside Personal KB
+             must_change_password=True)                                    # the starting password is the admin's: theirs on first sign-in
+    set_role(u, b.role or ("admin" if b.is_admin else "member"))
     db.add(u)
     db.commit()
     return user_dict(u)
@@ -1171,19 +1232,25 @@ def update_user(uid: int, b: UserIn, me: User = Depends(require_admin), db: Sess
         if len(b.password) < MIN_PASSWORD:
             raise HTTPException(400, f"Password must be at least {MIN_PASSWORD} characters.")
         u.password_hash = hash_password(b.password)
+        u.must_change_password = True                                          # they choose their own at next sign-in
         db.execute(delete(LoginSession).where(LoginSession.user_id == u.id))   # signed out everywhere
     if b.personal_kb is not None:
         u.personal_kb = b.personal_kb
     if b.pk_can_create is not None:
         u.pk_can_create = b.pk_can_create
-    if b.is_admin is not None:
-        u.is_admin = b.is_admin
+    role = b.role or (None if b.is_admin is None else "admin" if b.is_admin else ("member" if u.is_admin else u.role))
+    if role and role != "admin" and u.id == me.id:
+        raise HTTPException(400, "You can't remove your own admin access.")
+    if "email" in b.model_fields_set:
+        u.email = _email(db, b.email, u.id)
     if b.kb_ids is not None:
         u.kb_ids = _kb_ids(db, b.kb_ids)
     if b.cat_ids is not None:
         u.cat_ids = _cat_ids(db, b.cat_ids)
     if "team_role" in b.model_fields_set:
         u.team_role = b.team_role
+    if role:
+        set_role(u, role)                                   # after the grants: a KB owner drops category grants and Team KB
     if not (u.is_admin or u.personal_kb):
         u.team_role = None   # Team KB lives inside Personal KB
     db.commit()

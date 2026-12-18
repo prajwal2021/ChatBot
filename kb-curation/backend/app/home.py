@@ -9,12 +9,12 @@ from sqlalchemy.orm import Session
 
 from . import chatbot_kb, insights, servicenow as sn
 from .models import Activity, CbEntry, Chatbot, SnArticle, SnCategory, User, now
-from .users import allowed_cats, article_in
+from .users import allowed_cats, article_in, manages
 from .web_agent import chat_link
 
 
 def home(db: Session, bot: Chatbot, cats: set[int] | None, user: User, weeks: int = 8) -> dict:
-    d = insights.insights(db, bot, cats, weeks=weeks, releases=bool(user.is_admin))
+    d = insights.insights(db, bot, cats, weeks=weeks, releases=manages(user, bot.id))
     full = cats is None                                   # the Chatbot section and bot-wide history are for people with the whole KB
 
     # published articles by top-level category
@@ -47,7 +47,7 @@ def home(db: Session, bot: Chatbot, cats: set[int] | None, user: User, weeks: in
         recent = [{"id": a.id, "summary": a.summary, "actor": a.actor, "at": a.created_at, "area": a.area}
                   for a in db.scalars(select(Activity).where(Activity.chatbot_id == bot.id).order_by(Activity.id.desc()).limit(8))]
     return {
-        "generated_at": now(), "name": bot.name, "user": user.name, "is_admin": bool(user.is_admin), "weeks": d["weeks"],
+        "generated_at": now(), "name": bot.name, "user": user.name, "is_admin": manages(user, bot.id), "weeks": d["weeks"],
         "articles": d["articles"], "total": d["total"], "live": d["live"],
         "todo": {"total": d["todo"]["total"], "kinds": d["todo"]["kinds"], "oldest": d["todo"]["oldest"][:1]},
         "decisions": {"total": d["decisions"]["total"], "by_week": d["decisions"]["by_week"]},
@@ -76,7 +76,7 @@ def overview(db: Session, user: User) -> dict:
             "decisions": h["decisions"]["total"], "weeks": h["weeks"],
             "chatbot": cb and {"direct": cb["direct"], "entries": cb["entries"], "waiting": cb["waiting"], "unpublished": cb["unpublished"],
                                "version": cb["version"], "feed_on": bool(cb["source"].get("feed_on"))},
-            "recent": h["recent"][:1], "chat_url": h["chat_url"],
+            "recent": h["recent"][:1], "chat_url": h["chat_url"], "manage": manages(user, bot.id),
         })
     return {
         "generated_at": now(), "user": user.name, "is_admin": bool(user.is_admin), "kbs": kbs,

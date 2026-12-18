@@ -2,16 +2,17 @@
 import { Plus, Search, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { api, useApi } from "@/lib/api";
+import { ROLE_HINT, ROLE_LABEL, type Role } from "@/lib/me";
 import { cn } from "@/lib/utils";
 import { useUrlState } from "@/lib/url-state";
 import { Avatar, Badge, Button, Card, Drawer, ErrorNote, inputCls, Label, Loading, Page, PageHeader, Switch, useToast } from "@/components/ui";
 
-type User = { id: number; name: string; is_admin: boolean; kb_ids: number[]; cat_ids: number[]; personal_kb: boolean; pk_can_create: boolean; team_role: TeamRole | null; created_at: string };
+type User = { id: number; name: string; email: string | null; role: Role; must_change_password: boolean; is_admin: boolean; kb_ids: number[]; cat_ids: number[]; personal_kb: boolean; pk_can_create: boolean; team_role: TeamRole | null; created_at: string };
 type TeamRole = "member" | "manager";
 type Bot = { id: number; key: string; name: string };
 type Cat = { id: number; chatbot_id: number; parent_id: number | null; path: string; depth: number };
 type Grant = { kb_ids: number[]; cat_ids: number[] };
-type Filter = "all" | "admins" | "curation" | "pk";
+type Filter = "all" | "admins" | "owners" | "curation" | "pk";
 type Mode = "none" | "some" | "all";
 
 /** Per knowledge base: None, Some categories (each brings its subcategories), or Everything (the id in kb_ids). */
@@ -102,9 +103,10 @@ function KbBoxes({ bots, value, onChange }: { bots: Bot[]; value: number[]; onCh
 }
 */
 
-const curates = (u: User) => !u.is_admin && (u.kb_ids.length > 0 || u.cat_ids.length > 0);
-const pkOnly = (u: User) => !u.is_admin && u.personal_kb && !curates(u);
-const FILTERS: Record<Filter, (u: User) => boolean> = { all: () => true, admins: (u) => u.is_admin, curation: curates, pk: pkOnly };
+const curates = (u: User) => !u.is_admin && u.role !== "kb_owner" && (u.kb_ids.length > 0 || u.cat_ids.length > 0);
+const pkOnly = (u: User) => !u.is_admin && u.role !== "kb_owner" && u.personal_kb && !curates(u);
+const FILTERS: Record<Filter, (u: User) => boolean> = { all: () => true, admins: (u) => u.is_admin, owners: (u) => u.role === "kb_owner", curation: curates, pk: pkOnly };
+const roleOf = (u: User | null): Role => (u?.is_admin ? "admin" : u?.role === "kb_owner" ? "kb_owner" : "member");
 
 export default function UsersPage() {
   const toast = useToast();
@@ -115,8 +117,12 @@ export default function UsersPage() {
   const [filter, setFilter] = useUrlState<Filter>("filter", "all");
   const [q, setQ] = useState("");
   const [open, setOpen] = useState<User | "new" | null>(null);
+  const [openId, setOpenId] = useUrlState<string>("open", "");   // ?open=<id>: from a "forgot their password" notice
+  const drawer = open ?? users?.find((x) => String(x.id) === openId) ?? null;
+  const close = () => { setOpen(null); if (openId) setOpenId(""); };
 
-  const shown = (users ?? []).filter((u) => (FILTERS[filter] ?? FILTERS.all)(u) && u.name.toLowerCase().includes(q.trim().toLowerCase()));
+  const needle = q.trim().toLowerCase();
+  const shown = (users ?? []).filter((u) => (FILTERS[filter] ?? FILTERS.all)(u) && (u.name.toLowerCase().includes(needle) || (u.email ?? "").includes(needle)));
   return (
     <Page>
       <PageHeader title="Users" description="Who can sign in and what they can open. Click a person to change anything."
@@ -129,10 +135,10 @@ export default function UsersPage() {
               <Search className="pointer-events-none absolute left-3 top-1/2 size-3.5 -translate-y-1/2 text-neutral-400" />
               <input className={cn(inputCls, "pl-8")} value={q} onChange={(e) => setQ(e.target.value)} placeholder="Find a person" aria-label="Find a person" />
             </div>
-            {(["all", "admins", "curation", "pk"] as const).map((f) => (
+            {(["all", "admins", "owners", "curation", "pk"] as const).map((f) => (
               <button key={f} type="button" onClick={() => setFilter(f)} aria-pressed={filter === f}
                 className={cn("rounded-full border px-3 py-1 text-xs font-medium", filter === f ? "border-ink bg-ink text-white" : "border-line bg-white text-neutral-700 hover:bg-subtle")}>
-                {{ all: "All", admins: "Admins", curation: "Curation", pk: "Personal KB only" }[f]} · {users.filter(FILTERS[f]).length}
+                {{ all: "All", admins: "Admins", owners: "KB owners", curation: "Curation", pk: "Personal KB only" }[f]} · {users.filter(FILTERS[f]).length}
               </button>
             ))}
           </div>
@@ -147,11 +153,16 @@ export default function UsersPage() {
                     <td className="py-2.5 pl-5 pr-3">
                       <div className="flex items-center gap-2.5">
                         <Avatar id={u.id} name={u.name} />
-                        <span className="font-medium">{u.name}{u.id === me?.id && <span className="ml-1.5 text-xs font-normal text-muted">(you)</span>}</span>
+                        <span className="min-w-0">
+                          <span className="block font-medium">{u.name}{u.id === me?.id && <span className="ml-1.5 text-xs font-normal text-muted">(you)</span>}
+                            {u.must_change_password && <span title="Signs in with a password an admin set and must choose their own" className="ml-1.5 rounded-full bg-amber-50 px-1.5 py-px text-[11px] font-medium text-amber-700">New password due</span>}</span>
+                          {u.email && <span className="block text-xs text-muted">{u.email}</span>}
+                        </span>
                       </div>
                     </td>
                     <td className="px-3 py-2.5">
                       {u.is_admin ? <span className="inline-flex h-[22px] items-center rounded-full bg-brand-soft px-2 text-xs font-medium text-brand">Admin · everything</span>
+                        : u.role === "kb_owner" ? <span className="flex flex-wrap items-center gap-1.5"><Badge tone="blue">KB owner</Badge>{bots.filter((b) => u.kb_ids.includes(b.id)).map((b) => b.name).join(" · ") || <span className="text-muted">No knowledge base yet</span>}</span>
                         : curates(u) ? summary(u, bots, cats) : <span className="text-muted">—</span>}
                     </td>
                     <td className="px-3 py-2.5">
@@ -172,9 +183,9 @@ export default function UsersPage() {
           </Card>
         </>
       )}
-      {open && bots && cats && (
-        <UserDrawer key={open === "new" ? "new" : open.id} user={open === "new" ? null : open} self={open !== "new" && open.id === me?.id}
-          bots={bots} cats={cats} onClose={() => setOpen(null)} onDone={(msg) => { setOpen(null); reload(); toast(msg); }} />
+      {drawer && bots && cats && (
+        <UserDrawer key={drawer === "new" ? "new" : drawer.id} user={drawer === "new" ? null : drawer} self={drawer !== "new" && drawer.id === me?.id}
+          bots={bots} cats={cats} onClose={close} onDone={(msg) => { close(); reload(); toast(msg); }} />
       )}
     </Page>
   );
@@ -185,7 +196,10 @@ function UserDrawer({ user, self, bots, cats, onClose, onDone }: { user: User | 
   const [name, setName] = useState("");
   const [password, setPassword] = useState("");
   const [newPw, setNewPw] = useState(false);
-  const [isAdmin, setIsAdmin] = useState(user?.is_admin ?? false);
+  const [email, setEmail] = useState(user?.email ?? "");
+  const [role, setRole] = useState<Role>(roleOf(user));
+  const isAdmin = role === "admin";
+  const owner = role === "kb_owner";
   const [grant, setGrant] = useState<Grant>({ kb_ids: user?.kb_ids ?? [], cat_ids: user?.cat_ids ?? [] });
   const [pkUse, setPkUse] = useState(user?.personal_kb ?? true);
   const [pkCreate, setPkCreate] = useState(user?.pk_can_create ?? true);
@@ -198,11 +212,12 @@ function UserDrawer({ user, self, bots, cats, onClose, onDone }: { user: User | 
   const save = async () => {
     setBusy(true);
     setErr("");
-    const body = { is_admin: isAdmin, ...grant, personal_kb: pkUse, pk_can_create: pkCreate, team_role: isAdmin || pkUse ? team : null };
+    const body = { role, email: email.trim(), kb_ids: grant.kb_ids, cat_ids: owner ? [] : grant.cat_ids, personal_kb: pkUse, pk_can_create: pkCreate,
+                   team_role: !owner && (isAdmin || pkUse) ? team : null };
     try {
       if (user) {
         await api(`/api/admin/users/${user.id}`, { method: "PATCH", body: newPw ? { ...body, password } : body });
-        onDone(newPw ? `Saved. ${user.name} has a new password and was signed out.` : `Saved changes for ${user.name}.`);
+        onDone(newPw ? `Saved. ${user.name} was signed out and chooses their own password at next sign-in.` : `Saved changes for ${user.name}.`);
       } else {
         const u = await api<User>("/api/admin/users", { body: { ...body, name, password } });
         onDone(`${u.name} added.`);
@@ -227,11 +242,14 @@ function UserDrawer({ user, self, bots, cats, onClose, onDone }: { user: User | 
             <>
               <Label>Name</Label>
               <p className="text-sm">{user.name} <span className="text-xs text-muted">· names can&apos;t change: History stores them</span></p>
+              <div className="h-3" />
+              <Label>Email <span className="font-normal text-muted">(they can sign in with it)</span></Label>
+              <input type="email" className={inputCls} value={email} onChange={(e) => setEmail(e.target.value)} placeholder="name@ttu.edu" />
               {!self && (newPw ? (
                 <div className="mt-4">
                   <Label>New password</Label>
                   <input autoFocus type="password" autoComplete="new-password" className={inputCls} value={password} onChange={(e) => setPassword(e.target.value)} placeholder="At least 8 characters" />
-                  <p className="mt-1.5 text-xs text-muted">They&apos;re signed out everywhere and use it at their next sign-in. <button type="button" className="font-medium text-ink underline" onClick={() => { setNewPw(false); setPassword(""); }}>Keep the old one</button></p>
+                  <p className="mt-1.5 text-xs text-muted">They&apos;re signed out everywhere, sign in with it once, then choose their own. <button type="button" className="font-medium text-ink underline" onClick={() => { setNewPw(false); setPassword(""); }}>Keep the old one</button></p>
                 </div>
               ) : (
                 <div className="mt-4 flex items-center gap-2">
@@ -245,19 +263,48 @@ function UserDrawer({ user, self, bots, cats, onClose, onDone }: { user: User | 
               <Label>Name</Label>
               <input autoFocus className={inputCls} value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. Jane Doe" />
               <div className="h-3" />
+              <Label>Email <span className="font-normal text-muted">(optional; they can sign in with it)</span></Label>
+              <input type="email" className={inputCls} value={email} onChange={(e) => setEmail(e.target.value)} placeholder="name@ttu.edu" />
+              <div className="h-3" />
               <Label>Starting password</Label>
               <input type="password" autoComplete="new-password" className={inputCls} value={password} onChange={(e) => setPassword(e.target.value)} placeholder="At least 8 characters" />
-              <p className="mt-1.5 text-xs text-muted">Give it to them; they can change it in Settings.</p>
+              <p className="mt-1.5 text-xs text-muted">Give it to them. They choose their own the first time they sign in.</p>
             </>
           )}
         </section>
 
         <section className={section}>
-          <Switch on={isAdmin} onChange={setIsAdmin} disabled={self} label="Admin"
-            hint={self ? "You can't remove your own admin access." : "Opens every knowledge base, every Personal KB feature, and manages users."} />
+          <h3 className="mb-3 text-[13px] font-semibold">Role</h3>
+          <div role="radiogroup" aria-label="Role" className="grid gap-2 sm:grid-cols-3">
+            {(["admin", "kb_owner", "member"] as const).map((r) => (
+              <button key={r} type="button" role="radio" aria-checked={role === r} disabled={self && r !== "admin"} onClick={() => setRole(r)}
+                className={cn("rounded-xl border p-3 text-left transition-colors disabled:cursor-not-allowed disabled:opacity-50",
+                  role === r ? "border-ink bg-subtle ring-1 ring-ink" : "border-line hover:border-neutral-400")}>
+                <span className="block text-[13px] font-semibold">{ROLE_LABEL[r]}</span>
+                <span className="mt-1 block text-xs leading-snug text-muted">{ROLE_HINT[r]}</span>
+              </button>
+            ))}
+          </div>
+          {self && <p className="mt-2 text-xs text-muted">You can&apos;t remove your own admin access.</p>}
         </section>
 
-        {!isAdmin && (
+        {owner && (
+          <section className={section}>
+            <h3 className="text-[13px] font-semibold">Knowledge bases they own</h3>
+            <p className="mb-3 text-xs text-muted">They see only these, whole, and run them end to end. Everything else stays hidden.</p>
+            <div className="space-y-1.5">
+              {bots.map((b) => (
+                <label key={b.id} className="flex cursor-pointer items-center gap-2 rounded-lg border border-line px-3 py-2 text-[13px] hover:bg-subtle">
+                  <input type="checkbox" className="accent-ink" checked={grant.kb_ids.includes(b.id)}
+                    onChange={(e) => setGrant({ kb_ids: e.target.checked ? [...grant.kb_ids, b.id] : grant.kb_ids.filter((x) => x !== b.id), cat_ids: [] })} />
+                  <span className="font-medium">{b.name}</span>
+                </label>
+              ))}
+            </div>
+          </section>
+        )}
+
+        {role === "member" && (
           <section className={section}>
             <h3 className="text-[13px] font-semibold">Curation</h3>
             <p className="mb-3 text-xs text-muted">Which knowledge bases they can review. Leave all on “None” for someone who only uses Personal KB.</p>
@@ -274,9 +321,9 @@ function UserDrawer({ user, self, bots, cats, onClose, onDone }: { user: User | 
               <div className="ml-4 space-y-3 border-l-2 border-line pl-4">
                 <Switch on={isAdmin || pkCreate} onChange={setPkCreate} disabled={isAdmin} label="Can create projects"
                   hint="Off: they only work in projects someone else adds them to." />
-                <Switch on={team !== null} onChange={(on) => setTeam(on ? "member" : null)} label="Part of the dev team"
-                  hint="Opens Team KB. They can ask about the work of everyone on the dev team, private projects included, and the team can ask about theirs." />
-                {team && (
+                {!owner && <Switch on={team !== null} onChange={(on) => setTeam(on ? "member" : null)} label="Part of the dev team"
+                  hint="Opens Team KB. They can ask about the work of everyone on the dev team, private projects included, and the team can ask about theirs." />}
+                {!owner && team && (
                   <div role="radiogroup" aria-label="Role" className="ml-4 border-l-2 border-line pl-4">
                     <p className="mb-1.5 text-[13px] font-medium">Role</p>
                     {([["member", "Team member"], ["manager", "Manager"]] as const).map(([v, label]) => (
@@ -291,6 +338,7 @@ function UserDrawer({ user, self, bots, cats, onClose, onDone }: { user: User | 
             )}
           </div>
           {isAdmin && <p className="mt-3 rounded-[10px] border border-blue-100 bg-blue-50 px-3 py-2 text-xs text-blue-800">Admins can always use Personal KB and create projects.</p>}
+          {owner && <p className="mt-3 rounded-[10px] border border-blue-100 bg-blue-50 px-3 py-2 text-xs text-blue-800">KB owners never get Orbit, Worklog or Team KB, whatever these switches say.</p>}
         </section>
 
         {err && <p className="mb-3 text-sm text-orange-600">{err}</p>}
