@@ -22,7 +22,7 @@ from sqlalchemy.orm import Session
 
 from .db import get_db
 from .models import PkChat, PkMember, PkMessage, PkProject, PkSource, User, now
-from .personal import message_dict, messages, pk_user, run_ask
+from .personal import ChatPatch, message_dict, messages, pk_user, run_ask
 
 router = APIRouter(prefix="/api/personal/team")
 
@@ -108,6 +108,20 @@ def chats(user: User = Depends(team_user), db: Session = Depends(get_db)):
 def chat(cid: int, user: User = Depends(team_user), db: Session = Depends(get_db)):
     c = my_chat(db, user, cid)
     return {**chat_dict(db, c), "messages": messages(db, c)}
+
+
+@router.patch("/chats/{cid}")
+def edit_chat(cid: int, b: ChatPatch, user: User = Depends(team_user), db: Session = Depends(get_db)):
+    """Rename or star one of your Team KB chats."""
+    c = my_chat(db, user, cid)
+    if b.title is not None:
+        if not b.title.strip():
+            raise HTTPException(400, "Give the chat a name.")
+        c.title = b.title.strip()[:200]
+    if b.starred is not None:
+        c.starred = b.starred
+    db.commit()
+    return {"id": c.id, "title": c.title, "starred": c.starred}
 
 
 @router.delete("/chats/{cid}")

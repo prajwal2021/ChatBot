@@ -1,5 +1,5 @@
 "use client";
-import { Globe, Lock, Plus, Search, Users } from "lucide-react";
+import { CalendarDays, FlaskConical, Globe, GraduationCap, LifeBuoy, Lock, Plus, Scale, Search, Users } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Suspense, useState, type ReactNode } from "react";
@@ -7,7 +7,7 @@ import { api, useApi } from "@/lib/api";
 import { useUrlState } from "@/lib/url-state";
 import { ago, cn } from "@/lib/utils";
 import { Avatar, Badge, Button, ErrorNote, inputCls, Label, Loading, Modal, Tabs, ToastProvider, useToast } from "@/components/ui";
-import { Bar, PK_OFF, TEAM_NOTE, type Me } from "./bar";
+import { PK_OFF, TEAM_NOTE, type Me } from "./bar";
 import { TeamPicker, type Member, type Project } from "./team";
 
 /* Personal KB: the projects you own or are in, and the public ones others shared (Other KBs). */
@@ -24,14 +24,15 @@ function Projects() {
   const me = useApi<Me>("/api/me");
   const [tab, setTab] = useUrlState<Tab>("tab", "mine");
   const [find, setFind] = useState("");
-  const [creating, setCreating] = useState(false);
+  const [create, setCreate] = useUrlState<string>("create", "");     // ?create=1 (side menu, ⌘K) opens New project
+  const creating = create === "1";
+  const setCreating = (on: boolean) => setCreate(on ? "1" : "");
   const canCreate = !!mine.data?.can_create;
 
   const q = find.trim().toLowerCase();
   const found = (other.data ?? []).filter((p) => !q || `${p.name} ${p.owner.name}`.toLowerCase().includes(q));
   return (
     <div className="flex h-full flex-col overflow-y-auto bg-subtle">
-      <Bar me={me.data} />
       {mine.error === PK_OFF ? <p className="mx-auto mt-16 max-w-md px-6 text-center text-sm text-muted">{PK_OFF} Ask an admin if you need it.</p> : (
       <main className="mx-auto w-full max-w-6xl px-7 py-6">
         <div className="flex items-start gap-4">
@@ -134,13 +135,41 @@ function MineCard({ p }: { p: Project }) {
 }
 
 /** Name → team (or nobody) → who can find it. Creating takes you into the project. */
+type Template = { id: string; name: string; hint: string; icon: typeof Plus; example: string; description: string; instructions: string };
+/** Ready-made starting points: they fill in the description and the assistant's instructions, which stay editable. */
+const TEMPLATES: Template[] = [
+  { id: "blank", name: "Blank", hint: "Start empty", icon: Plus, example: "e.g. Capstone Robot", description: "", instructions: "" },
+  { id: "course", name: "Course research", hint: "Syllabi, readings, rubrics", icon: GraduationCap, example: "e.g. EDIT 5370 redesign",
+    description: "Readings, syllabi and rubrics for a course.",
+    instructions: "Answer as an instructional designer. Tie answers to the course's outcomes and rubrics when they are in the sources. Prefer short bullet points and say which week or module something belongs to." },
+  { id: "policy", name: "Policy library", hint: "Rules, handbooks, FAQs", icon: Scale, example: "e.g. Online student policies",
+    description: "Policies, handbooks and their past versions.",
+    instructions: "Quote the exact policy wording for anything that could be disputed, and give its year or version. When two versions disagree, go by the newest and say what changed. Never guess at a rule that is not in the sources." },
+  { id: "meetings", name: "Meeting notes", hint: "Minutes and decisions", icon: CalendarDays, example: "e.g. Weekly ops meetings",
+    description: "Meeting notes, decisions and action items.",
+    instructions: "Lead with decisions and action items (who, what, by when). Give the meeting date for each one. Keep summaries short." },
+  { id: "support", name: "Student support", hint: "Answers for students", icon: LifeBuoy, example: "e.g. Advising answers",
+    description: "What students ask, and the right answers.",
+    instructions: "Write answers a student could read as they are: friendly, plain words, short steps, and a link or office to contact when the sources give one." },
+  { id: "research", name: "Research", hint: "Papers and findings", icon: FlaskConical, example: "e.g. AI tutoring literature",
+    description: "Papers and notes on one research question.",
+    instructions: "Compare findings across papers, name each paper's year and method, and point out disagreements and gaps. Distinguish what the papers show from your own reading." },
+];
+
 function NewProject({ onClose }: { onClose: () => void }) {
   const router = useRouter();
   const toast = useToast();
   const people = useApi<{ id: number; name: string }[]>("/api/personal/people");
+  const [tpl, setTpl] = useState<Template>(TEMPLATES[0]);
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
+  const [instructions, setInstructions] = useState("");
   const [team, setTeam] = useState<Member[]>([]);
+  const pick = (t: Template) => {                                  // fill in what is still the previous template's (or empty)
+    setTpl(t);
+    if (!description || description === tpl.description) setDescription(t.description);
+    if (!instructions || instructions === tpl.instructions) setInstructions(t.instructions);
+  };
   const [isPublic, setIsPublic] = useState(false);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
@@ -148,7 +177,7 @@ function NewProject({ onClose }: { onClose: () => void }) {
     setBusy(true);
     setErr("");
     try {
-      const p = await api<Project>("/api/personal/projects", { body: { name, description, is_public: isPublic,
+      const p = await api<Project>("/api/personal/projects", { body: { name, description, instructions, is_public: isPublic,
         members: team.map(({ user_id, can_upload, can_see_chats }) => ({ user_id, can_upload, can_see_chats })) } });
       toast(`${p.name} created.`);
       router.push(`/personal/${p.id}`);
@@ -158,11 +187,26 @@ function NewProject({ onClose }: { onClose: () => void }) {
   return (
     <Modal title="New project" width="max-w-xl" onClose={onClose}
       footer={<><Button onClick={onClose}>Cancel</Button><Button variant="primary" busy={busy} disabled={!name.trim()} onClick={create}>Create project</Button></>}>
+      <Label>Start from</Label>
+      <div className="grid grid-cols-3 gap-2" role="radiogroup" aria-label="Template">
+        {TEMPLATES.map((t) => (
+          <button key={t.id} type="button" role="radio" aria-checked={tpl.id === t.id} onClick={() => pick(t)}
+            className={cn("rounded-xl border p-2.5 text-left transition-colors", tpl.id === t.id ? "border-ink bg-subtle ring-1 ring-ink" : "border-line hover:border-neutral-300")}>
+            <span className="flex items-center gap-1.5 text-[13px] font-semibold"><t.icon className="size-3.5 text-neutral-500" /> {t.name}</span>
+            <span className="mt-0.5 block text-[11.5px] leading-snug text-muted">{t.hint}</span>
+          </button>
+        ))}
+      </div>
+      <div className="h-4" />
       <Label>Name</Label>
-      <input autoFocus className={inputCls} value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. Capstone Robot" />
+      <input autoFocus className={inputCls} value={name} onChange={(e) => setName(e.target.value)} placeholder={tpl.example} />
       <div className="h-4" />
       <Label>Description <span className="font-normal text-muted">· optional</span></Label>
       <input className={inputCls} value={description} onChange={(e) => setDescription(e.target.value)} placeholder="What it's about, in a line" />
+      <div className="h-4" />
+      <Label>Instructions for the assistant <span className="font-normal text-muted">· optional</span></Label>
+      <textarea value={instructions} onChange={(e) => setInstructions(e.target.value)} rows={3} maxLength={6000} placeholder="How should it answer here? Tone, format, what to focus on."
+        className="w-full resize-y rounded-[10px] border border-line px-3 py-2 text-[13px] leading-relaxed outline-none placeholder:text-neutral-400 focus:border-neutral-400" />
       <div className="h-4" />
       <Label>Team <span className="font-normal text-muted">· leave empty for a project just for you</span></Label>
       {people.error ? <ErrorNote>{people.error}</ErrorNote> : <TeamPicker value={team} onChange={setTeam} people={people.data ?? []} />}

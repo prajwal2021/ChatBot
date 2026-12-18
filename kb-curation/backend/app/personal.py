@@ -27,7 +27,7 @@ import numpy as np
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
-from sqlalchemy import delete, func, or_, select
+from sqlalchemy import and_, delete, func, or_, select
 from sqlalchemy.orm import Session
 
 from . import ai
@@ -779,14 +779,31 @@ def search_everything(q: str = "", user: User = Depends(pk_user), db: Session = 
     for c in chats:                                            # the line that matched, for the result's second line
         m = db.scalar(select(PkMessage.content).where(PkMessage.chat_id == c.id, *like(PkMessage.content)).order_by(PkMessage.id.desc()).limit(1))
         if m:
-            i = m.lower().find(words[0].lower())
-            hits[c.id] = ("…" if i > 60 else "") + m[max(i - 60, 0):i + 120].replace("\n", " ").strip()
+            hits[c.id] = _snippet(m, words[0])
+    by_name = and_(*[or_(a, b) for a, b in zip(like(PkSource.title), like(func.coalesce(PkSource.filename, "")))])
+    by_body = PkSource.id.in_(select(PkChunk.source_id).where(PkChunk.project_id.in_(mine), *like(PkChunk.text)))
     sources = db.execute(select(PkSource, PkProject.name).join(PkProject, PkProject.id == PkSource.project_id)
-                         .where(PkSource.project_id.in_(mine), *[or_(a, b) for a, b in zip(like(PkSource.title), like(func.coalesce(PkSource.filename, "")))])
-                         .order_by(PkSource.updated_at.desc()).limit(8)).all()
+                         .where(PkSource.project_id.in_(mine), or_(by_name, by_body))
+                         .order_by(by_name.desc(), PkSource.updated_at.desc()).limit(8)).all()
+    passage = {}
+    for src, _ in sources:                                    # the passage that matched, when it was the text and not the name
+        t = db.scalar(select(PkChunk.text).where(PkChunk.source_id == src.id, *like(PkChunk.text)).order_by(PkChunk.position).limit(1))
+        if t:
+            passage[src.id] = _snippet(t, words[0])
     return {"projects": [{"id": p.id, "name": p.name, "description": p.description} for p in projects],
             "chats": [{**d, "snippet": hits.get(d["id"], "")} for d in _with_place(db, chats, user)],
-            "sources": [{"id": s.id, "title": s.title, "kind": s.kind, "project": {"id": s.project_id, "name": n}} for s, n in sources]}
+            "sources": [{"id": s.id, "title": s.title, "kind": s.kind, "project": {"id": s.project_id, "name": n}, "snippet": passage.get(s.id, "")}
+                        for s, n in sources]}
+
+
+def _snippet(text: str, word: str) -> str:
+    """A line of plain text around the first match: Markdown marks, table bars and citation numbers taken out."""
+    plain = re.sub(r"\s+", " ", re.sub(r"\[\d{1,3}\]|[|*#`>_]+|:?-{3,}:?", " ", text)).strip()
+    i = max(plain.lower().find(word.lower()), 0)
+    start = max(i - 60, 0)
+    if start:                                                  # begin on a whole word
+        start = plain.find(" ", start) + 1 or start
+    return ("…" if start else "") + plain[start:i + 120].strip()
 
 
 @router.delete("/projects/{pid}/chats/{cid}")

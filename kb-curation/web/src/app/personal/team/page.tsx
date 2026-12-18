@@ -1,13 +1,15 @@
 "use client";
 import { ArrowLeft, Briefcase, Check, ChevronDown, MessageSquarePlus, Trash2, UserRound, Users } from "lucide-react";
 import Link from "next/link";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { Suspense, useCallback, useEffect, useRef, useState } from "react";
+import { useSearchParams } from "next/navigation";
+import { chatsChanged } from "../rail";
 import { api, useApi } from "@/lib/api";
 import { Avatar, Button, ErrorNote, Loading, Modal, ToastProvider, useToast } from "@/components/ui";
 import { ago, cn } from "@/lib/utils";
 import { type Cite } from "../answer";
 import { Composer, Starters, Thread, useAssistant, type Msg } from "../assistant";
-import { Bar, PK_OFF, type Me } from "../bar";
+import { PK_OFF, type Me } from "../bar";
 
 /* Team KB: ask about the Personal KB work of one dev team member, a role group, or everyone. Answers come from every
    project they own or are in, private ones included. Chats are private to whoever asked, and each stays about who it
@@ -23,7 +25,7 @@ const GROUP_ICON = { everyone: Users, manager: Briefcase, member: UserRound };
 const ROLE = { member: "team member", manager: "manager" };
 
 export default function TeamPage() {
-  return <ToastProvider><Team /></ToastProvider>;
+  return <ToastProvider><Suspense fallback={<Loading />}><Team /></Suspense></ToastProvider>;
 }
 
 function Team() {
@@ -40,7 +42,7 @@ function Team() {
   const atBottom = useRef(true);
   const chatId = chat?.id ?? null;
   const body = useCallback(() => ({ about, chat_id: chatId }), [about, chatId]);
-  const onChatSaved = useCallback((c: TeamChat) => { setChat(c); chats.reload(); }, [chats.reload]); // eslint-disable-line react-hooks/exhaustive-deps
+  const onChatSaved = useCallback((c: TeamChat) => { setChat(c); chats.reload(); chatsChanged(); }, [chats.reload]); // eslint-disable-line react-hooks/exhaustive-deps
   const onError = useCallback((msg: string, q: string) => { toast(msg, true); setQuestion((cur) => cur || q); }, [toast]);
   const { msgs, setMsgs, busy: asking, send, stop, patch } = useAssistant<TeamChat>({ url: `${T}/chat`, body, onChat: onChatSaved, onError });
   useEffect(() => { if (atBottom.current) end.current?.scrollIntoView({ block: "end" }); }, [msgs]);
@@ -54,9 +56,20 @@ function Team() {
     } catch (e) { toast((e as Error).message, true); }
   };
   const newChat = () => { if (asking) return; setChat(null); setMsgs([]); };
+  // the open chat lives in the address (?chat=…), so the side menu and the back button open it
+  const wantChat = Number(useSearchParams().get("chat") ?? 0);
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    if (wantChat && wantChat !== chat?.id) loadChat(wantChat);
+  }, [wantChat]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    const url = new URL(window.location.href);
+    if (chat) url.searchParams.set("chat", String(chat.id)); else url.searchParams.delete("chat");
+    if (url.href !== window.location.href) window.history.replaceState(null, "", url.href);
+  }, [chat?.id]); // eslint-disable-line react-hooks/exhaustive-deps
   const dropChat = async (cid: number) => {
     if (!window.confirm("Delete this chat? This cannot be undone.")) return;
-    try { await api(`${T}/chats/${cid}`, { method: "DELETE" }); if (cid === chat?.id) newChat(); chats.reload(); } catch (e) { toast((e as Error).message, true); }
+    try { await api(`${T}/chats/${cid}`, { method: "DELETE" }); if (cid === chat?.id) newChat(); chats.reload(); chatsChanged(); } catch (e) { toast((e as Error).message, true); }
   };
   const ask = (text?: string, replaceFrom?: number) => {
     const q = (text ?? question).trim();
@@ -71,7 +84,6 @@ function Team() {
     const off = people.error === PK_OFF || people.error === NOT_TEAM;
     return (
       <div className="flex h-full flex-col bg-subtle">
-        <Bar me={me.data} />
         <div className="mx-auto mt-16 max-w-md px-6 text-center">
           {off ? <p className="text-sm text-muted">{people.error} Ask an admin if you need it.</p> : <ErrorNote>{people.error}</ErrorNote>}
           <Link href="/personal" className="mt-4 inline-block text-sm font-medium underline">Back to Personal KB</Link>
@@ -81,7 +93,6 @@ function Team() {
   }
   return (
     <div className="flex h-full flex-col bg-subtle">
-      <Bar me={me.data} />
       {!people.data ? <Loading /> : (
         <div className="grid min-h-0 flex-1 grid-cols-[260px_minmax(0,1fr)] gap-4 p-4">
           <aside className="flex min-h-0 flex-col overflow-hidden rounded-2xl border border-line bg-white">

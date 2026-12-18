@@ -1,12 +1,13 @@
 "use client";
-import { AlertTriangle, ArrowLeft, BookOpenCheck, Check, Download, Eye, FileText, Globe, History, Loader2, Lock, MessageSquarePlus, NotebookPen, Pencil, RefreshCw, Search, Settings, Trash2, Upload, Users, X } from "lucide-react";
+import { AlertTriangle, ArrowLeft, BookOpenCheck, Check, Download, Eye, FileText, Globe, History, Loader2, Lock, MessageSquare, MessageSquarePlus, NotebookPen, Pencil, RefreshCw, Search, Settings, SlidersHorizontal, Star, Trash2, Upload, Users, X } from "lucide-react";
 import Link from "next/link";
-import { useParams, useRouter } from "next/navigation";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useParams, useRouter, useSearchParams } from "next/navigation";
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { chatsChanged } from "../rail";
 import { API, api, useApi } from "@/lib/api";
 import { Avatar, Badge, Button, Drawer, ErrorNote, inputCls, Label, Loading, Modal, Tabs, ToastProvider, useToast } from "@/components/ui";
 import { ago, cn } from "@/lib/utils";
-import { Bar, PK_OFF, type Me } from "../bar";
+import { PK_OFF, type Me } from "../bar";
 import { TeamPicker, type Member, type Project } from "../team";
 import { Composer, Starters, Thread, useAssistant, type Mention, type Msg } from "../assistant";
 import type { Cite } from "../answer";
@@ -20,7 +21,7 @@ type Source = {
 };
 type Sources = { sources: Source[]; ai: boolean; max_file_mb: number; types: string[]; bytes: number };
 // type Cite: moved to ../answer.tsx; type Msg: ../assistant.tsx
-type Chat = { id: number; title: string; updated_at: string; by: string; mine: boolean };
+type Chat = { id: number; title: string; updated_at: string; by: string; mine: boolean; starred?: boolean };
 type Full = Project & { team: (Member & { added_at: string })[] };
 
 const size = (n: number) => (n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixed(0)} KB` : `${(n / 1048576).toFixed(1)} MB`);
@@ -28,7 +29,7 @@ const kindOf = (s: Source) => (s.kind === "note" ? "Note" : (s.filename?.split("
 const GONE = "That project does not exist.";
 
 export default function ProjectPage() {
-  return <ToastProvider><Personal /></ToastProvider>;
+  return <ToastProvider><Suspense fallback={<Loading />}><Personal /></Suspense></ToastProvider>;
 }
 
 function Personal() {
@@ -91,7 +92,7 @@ function Personal() {
   const scopeKey = scope.map((x) => x.id).join(",");
   const body = useCallback(() => ({ chat_id: chatId, source_ids: scopeKey ? scopeKey.split(",").map(Number) : pickedKey ? pickedKey.split(",").map(Number) : [] }),
     [chatId, pickedKey, scopeKey]);
-  const onChatSaved = useCallback((c: Chat) => { setChat(c); chats.reload(); teamChats.reload(); }, [chats.reload, teamChats.reload]); // eslint-disable-line react-hooks/exhaustive-deps
+  const onChatSaved = useCallback((c: Chat) => { setChat(c); chats.reload(); teamChats.reload(); chatsChanged(); }, [chats.reload, teamChats.reload]); // eslint-disable-line react-hooks/exhaustive-deps
   const onNote = useCallback((n: { id: number; title: string }) => { toast(`Saved the note “${n.title}”.`); list.reload(); project.reload(); }, [toast, list.reload, project.reload]); // eslint-disable-line react-hooks/exhaustive-deps
   const onError = useCallback((msg: string, q: string) => { toast(msg, true); setQuestion((cur) => cur || q); }, [toast]);
   const { msgs, setMsgs, busy: asking, send, stop, patch } = useAssistant<Chat>({ url: `${base}/chat`, body, onChat: onChatSaved, onNote, onError });
@@ -130,9 +131,37 @@ function Personal() {
     } catch (e) { toast((e as Error).message, true); }
   };
   const newChat = () => { if (asking || !show(null)) return; setChat(null); setMsgs([]); setHistory(false); setCite(null); setScope([]); };
+  const [renaming, setRenaming] = useState<string | null>(null);
+  const editChat = async (b: { title?: string; starred?: boolean }) => {
+    if (!chat) return;
+    try { const c = await api<Chat>(`${base}/chats/${chat.id}`, { method: "PATCH", body: b }); setChat((cur) => (cur ? { ...cur, ...c } : cur)); chats.reload(); chatsChanged(); }
+    catch (e) { toast((e as Error).message, true); }
+  };
+  // the open chat lives in the address (?chat=…), so the side menu, the back button and a shared link open it;
+  // ?new=1 starts a new chat and ?source=… opens a source (from ⌘K)
+  const params = useSearchParams();
+  const wantChat = Number(params.get("chat") ?? 0), wantNew = params.get("new"), wantSource = Number(params.get("source") ?? 0);
+  useEffect(() => {
+    // the address is the outside source here (side menu, ⌘K, back button): the chat on screen follows it
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    if (wantChat && wantChat !== chat?.id) loadChat(wantChat);
+    else if (wantNew && (chat || msgs.length)) newChat();
+    if (wantSource) show({ id: wantSource });
+    if (wantNew || wantSource) {                                // done with them: clicking New chat again must work again
+      const url = new URL(window.location.href);
+      url.searchParams.delete("new"); url.searchParams.delete("source");
+      window.history.replaceState(null, "", url.href);
+    }
+  }, [wantChat, wantNew, wantSource]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    const url = new URL(window.location.href);
+    url.searchParams.delete("new"); url.searchParams.delete("source");
+    if (chat) url.searchParams.set("chat", String(chat.id)); else url.searchParams.delete("chat");
+    if (url.href !== window.location.href) window.history.replaceState(null, "", url.href);
+  }, [chat?.id]); // eslint-disable-line react-hooks/exhaustive-deps
   const dropChat = async (cid: number) => {
     if (!window.confirm("Delete this chat? This cannot be undone.")) return;
-    try { await api(`${base}/chats/${cid}`, { method: "DELETE" }); if (cid === chat?.id) newChat(); chats.reload(); teamChats.reload(); } catch (e) { toast((e as Error).message, true); }
+    try { await api(`${base}/chats/${cid}`, { method: "DELETE" }); if (cid === chat?.id) newChat(); chats.reload(); teamChats.reload(); chatsChanged(); } catch (e) { toast((e as Error).message, true); }
   };
   // the assistant can also answer from general knowledge and help with writing, so a project with no files can still chat
   const ask = (text?: string, replaceFrom?: number) => {
@@ -158,7 +187,6 @@ function Personal() {
   if (project.error && !p) {
     return (
       <div className="flex h-full flex-col bg-subtle">
-        <Bar me={me.data} />
         <div className="mx-auto mt-16 max-w-md px-6 text-center">
           {project.error === GONE ? <p className="text-sm text-muted">This project doesn&apos;t exist or you&apos;re not in it.</p>
             : project.error === PK_OFF ? <p className="text-sm text-muted">{PK_OFF} Ask an admin if you need it.</p> : <ErrorNote>{project.error}</ErrorNote>}
@@ -167,7 +195,7 @@ function Personal() {
       </div>
     );
   }
-  if (!p) return <div className="flex h-full flex-col bg-subtle"><Bar me={me.data} /><Loading /></div>;
+  if (!p) return <div className="flex h-full flex-col bg-subtle"><Loading /></div>;
 
   const visitor = p.role === "visitor";
   const people = [p.owner, ...p.team.map((m) => ({ id: m.user_id, name: m.name }))];
@@ -177,7 +205,6 @@ function Personal() {
       onDragOver={(e) => { if (p.can_upload && e.dataTransfer.types.includes("Files")) { e.preventDefault(); setDrag(true); } }}
       onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDrag(false); }}
       onDrop={(e) => { e.preventDefault(); setDrag(false); if (p.can_upload && e.dataTransfer.files.length) upload(e.dataTransfer.files); }}>
-      <Bar me={me.data} />
       <div className="flex shrink-0 items-center gap-3 border-b border-line bg-white px-6 py-3">
         <Link href="/personal" className="flex items-center gap-1 text-[13px] text-muted hover:text-ink"><ArrowLeft className="size-3.5" /> Projects</Link>
         <div className="min-w-0">
@@ -203,7 +230,7 @@ function Personal() {
       <input ref={file} type="file" multiple className="hidden" accept={list.data?.types.join(",")} onChange={(e) => e.target.files?.length && upload(e.target.files)} />
 
       {/* while a cited passage is open beside the chat, the sources list steps aside to give them room */}
-      <div className={cn("grid min-h-0 flex-1 gap-4 p-4", cite && !open ? "grid-cols-[minmax(0,1fr)]" : "grid-cols-[360px_minmax(0,1fr)]")}>
+      <div className={cn("grid min-h-0 flex-1 gap-4 p-4", cite && !open ? "grid-cols-[minmax(0,1fr)]" : "grid-cols-[minmax(280px,340px)_minmax(0,1fr)]")}>
         {/* sources */}
         <section className={cn("flex min-h-0 flex-col overflow-hidden rounded-2xl border border-line bg-white", cite && !open && "hidden")}>
           <div className="border-b border-line p-4">
@@ -282,7 +309,20 @@ function Personal() {
           <div className={cn("flex min-h-0 flex-1", open && "hidden")}>
           <div className="flex min-h-0 min-w-0 flex-1 flex-col">
               <div className="flex items-center gap-2 border-b border-line px-5 py-3">
-                <h2 className="min-w-0 flex-1 truncate text-sm font-semibold">{chat ? chat.title : "Assistant"}</h2>
+                {renaming !== null ? (
+                  <form className="min-w-0 flex-1" onSubmit={(e) => { e.preventDefault(); editChat({ title: renaming }); setRenaming(null); }}>
+                    <input autoFocus value={renaming} onChange={(e) => setRenaming(e.target.value)} onBlur={() => setRenaming(null)} onKeyDown={(e) => e.key === "Escape" && setRenaming(null)}
+                      aria-label="Chat name" className="w-full rounded-md border border-neutral-400 px-2 py-1 text-sm font-semibold outline-none" />
+                  </form>
+                ) : (
+                  <h2 className="flex min-w-0 flex-1 items-center gap-1 text-sm font-semibold">
+                    {chat?.mine ? <button title="Rename" onClick={() => setRenaming(chat.title)} className="truncate rounded-md px-1 py-0.5 text-left hover:bg-neutral-100">{chat.title}</button>
+                      : <span className="truncate px-1">{chat ? chat.title : "New chat"}</span>}
+                    {chat?.mine && <button aria-label={chat.starred ? "Unstar" : "Star"} title={chat.starred ? "Unstar" : "Star"} onClick={() => editChat({ starred: !chat.starred })}
+                      className={cn("shrink-0 rounded-md p-1 hover:bg-neutral-100", chat.starred ? "text-amber-500" : "text-neutral-300 hover:text-neutral-600")}>
+                      <Star className="size-3.5" fill={chat.starred ? "currentColor" : "none"} /></button>}
+                  </h2>
+                )}
                 <Button size="sm" disabled={asking} onClick={() => setHistory((h) => !h)}><History className="size-3.5" /> Chats{chats.data?.length ? ` (${chats.data.length})` : ""}</Button>
                 <Button size="sm" disabled={asking} onClick={newChat}><MessageSquarePlus className="size-3.5" /> New chat</Button>
               </div>
@@ -307,18 +347,8 @@ function Personal() {
               <div ref={scroller} className="scroll-thin min-h-0 flex-1 overflow-y-auto px-5 py-6"
                 onScroll={(e) => { const t = e.currentTarget; atBottom.current = t.scrollHeight - t.scrollTop - t.clientHeight < 80; }}>
                 {msgs.length === 0 ? (
-                  <div className="mx-auto max-w-xl pt-12 text-center">
-                    <div className="mx-auto flex size-11 items-center justify-center rounded-2xl bg-ink text-white"><BookOpenCheck className="size-5" /></div>
-                    <h3 className="mt-4 text-lg font-semibold tracking-tight">{p.name}</h3>
-                    <p className="mt-1.5 text-sm text-muted">
-                      {ready.length ? "Ask anything. The assistant searches and reads the sources you tick on the left, cites where each fact came from, asks you when something is unclear, and can draft, compare and summarise for you."
-                        : p.can_upload ? "Upload files or write notes on the left, then ask about them. You can already chat: the assistant can draft, explain and brainstorm, and says when something isn't from your sources."
-                        : "No files are ready yet. You can still chat; answers about this project need its files."}
-                    </p>
-                    {!readOnly && <Starters onPick={(t) => ask(t)} items={ready.length
-                      ? ["Give me an overview of what these sources cover", "What are the key dates, deadlines and numbers?", "Turn the main procedure into a step-by-step checklist", "What questions do these sources leave unanswered?"]
-                      : ["What kinds of files work best here?", "Help me plan what to put in this project"]} />}
-                  </div>
+                  <ProjectHome p={p} ready={ready.length} readOnly={readOnly} chats={chats.data ?? []} onAsk={(t) => ask(t)} onOpen={(cid) => loadChat(cid)}
+                    onInstructions={p.role === "owner" ? () => setPanel("settings") : undefined} />
                 ) : (
                   <>
                     <Thread msgs={msgs} busy={asking} readOnly={readOnly} onSend={(t, r) => ask(t, r)} onCite={setCite}
@@ -416,11 +446,12 @@ function SettingsPanel({ base, p, onClose, onSaved }: { base: string; p: Full; o
   const router = useRouter();
   const [name, setName] = useState(p.name);
   const [description, setDescription] = useState(p.description);
+  const [instructions, setInstructions] = useState(p.instructions ?? "");
   const [isPublic, setIsPublic] = useState(p.is_public);
   const [busy, setBusy] = useState(false);
   const save = async () => {
     setBusy(true);
-    try { await api(base, { method: "PATCH", body: { name, description, is_public: isPublic } }); toast("Saved."); onSaved(); }
+    try { await api(base, { method: "PATCH", body: { name, description, instructions, is_public: isPublic } }); toast("Saved."); onSaved(); }
     catch (e) { toast((e as Error).message, true); setBusy(false); }
   };
   const remove = async () => {
@@ -442,6 +473,12 @@ function SettingsPanel({ base, p, onClose, onSaved }: { base: string; p: Full; o
       <div className="h-4" />
       <Label>Description <span className="font-normal text-muted">· optional</span></Label>
       <input className={inputCls} value={description} onChange={(e) => setDescription(e.target.value)} />
+      <div className="h-4" />
+      <Label>Instructions for the assistant <span className="font-normal text-muted">· optional, used in every chat here</span></Label>
+      <textarea value={instructions} onChange={(e) => setInstructions(e.target.value)} rows={5} maxLength={6000}
+        placeholder={"e.g. Answer as a course designer. Use short bullet points. Always mention the policy year. Say when a source is older than 2024."}
+        className="w-full resize-y rounded-[10px] border border-line px-3 py-2 text-[13px] leading-relaxed outline-none placeholder:text-neutral-400 focus:border-neutral-400" />
+      <p className="mt-1 text-xs text-muted">Everyone in the project gets answers that follow these. {instructions.length > 5000 && `${6000 - instructions.length} characters left.`}</p>
       <div className="h-4" />
       <Label>Who can find it</Label>
       <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label="Who can find it">
@@ -479,6 +516,62 @@ function Answer({ text, cites, onCite }: { text: string; cites: Cite[]; onCite: 
   );
 }
 */
+
+/** What an empty chat shows: the project at a glance, its instructions, ways to start, and your chats here. */
+function ProjectHome({ p, ready, readOnly, chats, onAsk, onOpen, onInstructions }: {
+  p: Full; ready: number; readOnly: boolean; chats: Chat[]; onAsk: (t: string) => void; onOpen: (cid: number) => void; onInstructions?: () => void;
+}) {
+  const starters = ready
+    ? ["Give me an overview of what these sources cover", "What are the key dates, deadlines and numbers?", "Turn the main procedure into a step-by-step checklist", "What questions do these sources leave unanswered?"]
+    : ["What kinds of files work best here?", "Help me plan what to put in this project"];
+  const mine = [...chats.filter((c) => c.starred), ...chats.filter((c) => !c.starred)].slice(0, 5);
+  return (
+    <div className="mx-auto max-w-2xl pt-8">
+      <div className="flex items-start gap-3.5">
+        <div className="flex size-12 shrink-0 items-center justify-center rounded-2xl bg-ink text-white shadow-sm"><BookOpenCheck className="size-5" /></div>
+        <div className="min-w-0">
+          <h3 className="text-[22px] font-semibold tracking-tight">{p.name}</h3>
+          <p className="mt-0.5 text-[13.5px] text-muted">
+            {p.description || "A private knowledge base of your files and notes."}
+            <span className="text-neutral-400"> · {ready} {ready === 1 ? "source" : "sources"} ready · {p.members} {p.members === 1 ? "person" : "people"}</span>
+          </p>
+        </div>
+      </div>
+      {p.instructions ? (
+        <div className="mt-6 rounded-2xl border border-line bg-subtle/70 p-4">
+          <div className="mb-1.5 flex items-center gap-1.5 text-[11.5px] font-semibold uppercase tracking-wide text-neutral-500">
+            <SlidersHorizontal className="size-3.5" /> Instructions
+            {onInstructions && <button onClick={onInstructions} className="ml-auto text-[12px] font-medium normal-case tracking-normal text-ink hover:underline">Edit</button>}
+          </div>
+          <p className="line-clamp-4 whitespace-pre-wrap text-[13.5px] leading-relaxed text-neutral-700">{p.instructions}</p>
+        </div>
+      ) : onInstructions && (
+        <button onClick={onInstructions} className="mt-6 flex w-full items-start gap-3 rounded-2xl border border-dashed border-neutral-300 p-4 text-left hover:border-neutral-400 hover:bg-subtle/60">
+          <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-white text-neutral-500 shadow-sm"><SlidersHorizontal className="size-4" /></span>
+          <span>
+            <span className="block text-[13.5px] font-medium">Add instructions</span>
+            <span className="block text-[12.5px] text-muted">Tell the assistant how to answer in this project: the tone, the format, what to focus on. Every chat here follows them.</span>
+          </span>
+        </button>
+      )}
+      {!readOnly && <Starters onPick={onAsk} items={starters} />}
+      {!!mine.length && (
+        <div className="mt-8">
+          <p className="mb-2 text-[11.5px] font-semibold uppercase tracking-wide text-neutral-500">Your chats here</p>
+          <div className="divide-y divide-line overflow-hidden rounded-xl border border-line bg-white">
+            {mine.map((c) => (
+              <button key={c.id} onClick={() => onOpen(c.id)} className="flex w-full items-center gap-2.5 px-3.5 py-2.5 text-left hover:bg-subtle">
+                {c.starred ? <Star className="size-3.5 shrink-0 text-amber-500" fill="currentColor" /> : <MessageSquare className="size-3.5 shrink-0 text-neutral-400" />}
+                <span className="min-w-0 flex-1 truncate text-[13.5px]">{c.title}</span>
+                <span className="shrink-0 text-xs text-muted">{ago(c.updated_at)}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
 
 /** A cited passage beside the chat, as Claude opens citations: the source with the passage highlighted and scrolled
  *  to, without leaving the conversation. */
