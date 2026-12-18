@@ -27,7 +27,7 @@ import numpy as np
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
-from sqlalchemy import delete, func, or_, select
+from sqlalchemy import and_, delete, func, or_, select
 from sqlalchemy.orm import Session
 
 from . import ai
@@ -372,7 +372,8 @@ def project_dict(db: Session, p: PkProject, a: Access) -> dict:
                                                                  .where(PkMember.project_id == p.id, User.team_role.is_not(None))) > 0
     return {"id": p.id, "name": p.name, "description": p.description, "is_public": p.is_public,
             "owner": {"id": p.owner_id, "name": owner.name if owner else ""}, "role": a.role, "can_upload": a.can_upload,
-            "can_see_chats": a.can_see_chats, "members": members + 1, "files": files, "updated_at": p.updated_at, "team_can_ask": team_can_ask}
+            "can_see_chats": a.can_see_chats, "members": members + 1, "files": files, "updated_at": p.updated_at, "team_can_ask": team_can_ask,
+            "instructions": (p.instructions or "") if a.role != "visitor" else ""}
 
 
 class MemberIn(BaseModel):
@@ -384,6 +385,7 @@ class MemberIn(BaseModel):
 class ProjectIn(BaseModel):
     name: str
     description: str = ""
+    instructions: str = ""
     is_public: bool = False
     members: list[MemberIn] = []
 
@@ -391,6 +393,7 @@ class ProjectIn(BaseModel):
 class ProjectPatch(BaseModel):
     name: str | None = None
     description: str | None = None
+    instructions: str | None = None
     is_public: bool | None = None
 
 
@@ -438,7 +441,8 @@ def create_project(b: ProjectIn, user: User = Depends(pk_user), db: Session = De
     if not name:
         raise HTTPException(400, "Give the project a name.")
     check_members(db, user.id, b.members)
-    p = PkProject(name=name, description=b.description.strip()[:2000], owner_id=user.id, is_public=b.is_public)
+    p = PkProject(name=name, description=b.description.strip()[:2000], owner_id=user.id, is_public=b.is_public,
+                  instructions=b.instructions.strip()[:6000])
     db.add(p)
     db.flush()
     db.add_all(PkMember(project_id=p.id, user_id=m.user_id, can_upload=m.can_upload, can_see_chats=m.can_see_chats) for m in b.members)
@@ -463,6 +467,8 @@ def update_project(pid: int, b: ProjectPatch, user: User = Depends(pk_user), db:
         p.name = b.name.strip()[:200]
     if b.description is not None:
         p.description = b.description.strip()[:2000]
+    if b.instructions is not None:
+        p.instructions = b.instructions.strip()[:6000]
     if b.is_public is not None:
         p.is_public = b.is_public
     p.updated_at = now()
@@ -678,7 +684,8 @@ def original(pid: int, sid: int, user: User = Depends(pk_user), db: Session = De
 
 
 def chat_dict(c: PkChat, me: User, by: str) -> dict:
-    return {"id": c.id, "title": c.title, "updated_at": c.updated_at, "by": by, "mine": c.user_id == me.id}
+    return {"id": c.id, "title": c.title, "updated_at": c.updated_at, "by": by, "mine": c.user_id == me.id,
+            "starred": bool(c.starred) and c.user_id == me.id, "project_id": c.project_id}
 
 
 def message_dict(m: PkMessage) -> dict:
@@ -708,6 +715,95 @@ def messages(db: Session, c: PkChat) -> list[dict]:
 def chat(pid: int, cid: int, user: User = Depends(pk_user), db: Session = Depends(get_db)):
     c = chat_in(db, access(db, user, pid), user, cid)
     return {**chat_dict(c, user, name_of(db, c.user_id)), "messages": messages(db, c)}
+
+
+class ChatPatch(BaseModel):
+    title: str | None = None
+    starred: bool | None = None
+
+
+@router.patch("/projects/{pid}/chats/{cid}")
+def edit_chat(pid: int, cid: int, b: ChatPatch, user: User = Depends(pk_user), db: Session = Depends(get_db)):
+    """Rename or star one of your own chats."""
+    c = chat_in(db, access(db, user, pid), user, cid)
+    if c.user_id != user.id:
+        raise HTTPException(403, "Only the person who asked can change a chat.")
+    if b.title is not None:
+        if not b.title.strip():
+            raise HTTPException(400, "Give the chat a name.")
+        c.title = b.title.strip()[:200]
+    if b.starred is not None:
+        c.starred = b.starred
+    db.commit()
+    return chat_dict(c, user, user.name)
+
+
+def my_project_ids(db: Session, user: User):
+    """The projects someone owns or is a member of (not public ones they only visit)."""
+    return select(PkProject.id).where(or_(PkProject.owner_id == user.id, PkProject.id.in_(
+        select(PkMember.project_id).where(PkMember.user_id == user.id))))
+
+
+def _with_place(db: Session, rows, user: User) -> list[dict]:
+    """Chat dicts with where each one lives: its project, or Team KB."""
+    names = dict(db.execute(select(PkProject.id, PkProject.name)).all())
+    return [{**chat_dict(c, user, user.name), "project": {"id": c.project_id, "name": names.get(c.project_id, "")} if c.project_id else None,
+             "team": c.project_id is None} for c in rows]
+
+
+@router.get("/chats")
+def recent_chats(starred: bool = False, limit: int = 30, user: User = Depends(pk_user), db: Session = Depends(get_db)):
+    """Your chats across every project (and Team KB), newest first: the side menu's Recents and Starred."""
+    q = select(PkChat).where(PkChat.user_id == user.id, or_(PkChat.project_id.is_(None), PkChat.project_id.in_(my_project_ids(db, user)),
+                                                             PkChat.visitor.is_(True)))
+    if starred:
+        q = q.where(PkChat.starred.is_(True))
+    return _with_place(db, db.scalars(q.order_by(PkChat.updated_at.desc()).limit(min(max(limit, 1), 100))), user)
+
+
+@router.get("/search")
+def search_everything(q: str = "", user: User = Depends(pk_user), db: Session = Depends(get_db)):
+    """⌘K: your projects, your chats (by title or anything said in them) and the sources in your projects."""
+    words = [w for w in q.strip().split() if w][:6]
+    if not words:
+        return {"projects": [], "chats": [], "sources": []}
+    like = lambda col: [col.ilike(f"%{w}%") for w in words]
+    mine = my_project_ids(db, user)
+    projects = db.scalars(select(PkProject).where(PkProject.id.in_(mine), *[or_(a, b) for a, b in zip(like(PkProject.name), like(PkProject.description))])
+                          .order_by(PkProject.updated_at.desc()).limit(6)).all()
+    by_title = select(PkChat.id).where(PkChat.user_id == user.id, *like(PkChat.title))
+    by_text = select(PkMessage.chat_id).where(PkMessage.user_id == user.id, *like(PkMessage.content))
+    chats = db.scalars(select(PkChat).where(PkChat.user_id == user.id, or_(PkChat.id.in_(by_title), PkChat.id.in_(by_text)))
+                       .order_by(PkChat.updated_at.desc()).limit(8)).all()
+    hits = {}
+    for c in chats:                                            # the line that matched, for the result's second line
+        m = db.scalar(select(PkMessage.content).where(PkMessage.chat_id == c.id, *like(PkMessage.content)).order_by(PkMessage.id.desc()).limit(1))
+        if m:
+            hits[c.id] = _snippet(m, words[0])
+    by_name = and_(*[or_(a, b) for a, b in zip(like(PkSource.title), like(func.coalesce(PkSource.filename, "")))])
+    by_body = PkSource.id.in_(select(PkChunk.source_id).where(PkChunk.project_id.in_(mine), *like(PkChunk.text)))
+    sources = db.execute(select(PkSource, PkProject.name).join(PkProject, PkProject.id == PkSource.project_id)
+                         .where(PkSource.project_id.in_(mine), or_(by_name, by_body))
+                         .order_by(by_name.desc(), PkSource.updated_at.desc()).limit(8)).all()
+    passage = {}
+    for src, _ in sources:                                    # the passage that matched, when it was the text and not the name
+        t = db.scalar(select(PkChunk.text).where(PkChunk.source_id == src.id, *like(PkChunk.text)).order_by(PkChunk.position).limit(1))
+        if t:
+            passage[src.id] = _snippet(t, words[0])
+    return {"projects": [{"id": p.id, "name": p.name, "description": p.description} for p in projects],
+            "chats": [{**d, "snippet": hits.get(d["id"], "")} for d in _with_place(db, chats, user)],
+            "sources": [{"id": s.id, "title": s.title, "kind": s.kind, "project": {"id": s.project_id, "name": n}, "snippet": passage.get(s.id, "")}
+                        for s, n in sources]}
+
+
+def _snippet(text: str, word: str) -> str:
+    """A line of plain text around the first match: Markdown marks, table bars and citation numbers taken out."""
+    plain = re.sub(r"\s+", " ", re.sub(r"\[\d{1,3}\]|[|*#`>_]+|:?-{3,}:?", " ", text)).strip()
+    i = max(plain.lower().find(word.lower()), 0)
+    start = max(i - 60, 0)
+    if start:                                                  # begin on a whole word
+        start = plain.find(" ", start) + 1 or start
+    return ("…" if start else "") + plain[start:i + 120].strip()
 
 
 @router.delete("/projects/{pid}/chats/{cid}")

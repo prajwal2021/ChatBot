@@ -117,6 +117,8 @@ async def lifespan(_: FastAPI):
             con.exec_driver_sql(f"CREATE INDEX IF NOT EXISTS ix_{table}_project_id ON {table} (project_id)")
         con.exec_driver_sql("ALTER TABLE pk_chats ADD COLUMN IF NOT EXISTS visitor BOOLEAN NOT NULL DEFAULT false")
         con.exec_driver_sql("ALTER TABLE pk_chats ADD COLUMN IF NOT EXISTS about VARCHAR(20)")
+        con.exec_driver_sql("ALTER TABLE pk_chats ADD COLUMN IF NOT EXISTS starred BOOLEAN NOT NULL DEFAULT false")
+        con.exec_driver_sql("ALTER TABLE pk_projects ADD COLUMN IF NOT EXISTS instructions TEXT NOT NULL DEFAULT ''")
         con.exec_driver_sql("ALTER TABLE pk_messages ADD COLUMN IF NOT EXISTS meta JSONB DEFAULT '{}'::jsonb")
         con.exec_driver_sql("DELETE FROM pk_chats WHERE project_id IS NULL AND about IS NULL")   # Team KB chats have no project: keep them
         con.exec_driver_sql("DELETE FROM pk_sources WHERE project_id IS NULL")   # their passages go with them (cascade)
