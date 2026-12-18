@@ -495,6 +495,7 @@ class PkProject(Base):
     description: Mapped[str] = mapped_column(Text, default="")
     owner_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
     is_public: Mapped[bool] = mapped_column(Boolean, default=False)       # shown in Other KBs to everyone signed in
+    instructions: Mapped[str] = mapped_column(Text, default="")           # the owner's standing instructions to the assistant
     created_at: Mapped[datetime] = mapped_column(TS, default=now)
     updated_at: Mapped[datetime] = mapped_column(TS, default=now)
 
@@ -552,6 +553,7 @@ class PkChat(Base):
     visitor: Mapped[bool] = mapped_column(Boolean, default=False)         # asked as a visitor of a public project: private to them
     about: Mapped[str | None] = mapped_column(String(20))                 # Team KB: everyone | manager | member | user:<id>; None: a project chat
     title: Mapped[str] = mapped_column(Text, default="New chat")
+    starred: Mapped[bool] = mapped_column(Boolean, default=False)         # pinned to the top of its owner's Starred list
     created_at: Mapped[datetime] = mapped_column(TS, default=now)
     updated_at: Mapped[datetime] = mapped_column(TS, default=now)
 

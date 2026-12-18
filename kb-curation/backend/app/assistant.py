@@ -60,6 +60,7 @@ class Scope:
     source_ids: list[int] | None          # None: every source in those projects
     title: str                            # what the person is talking to: a project's name, or "Team KB: Sam"
     description: str = ""
+    instructions: str = ""                # the project owner's standing instructions
     user_name: str = ""
     note_project: int | None = None       # where save_note writes; None: the assistant cannot save
     user_id: int = 0
@@ -99,6 +100,9 @@ def system_prompt(db: Session, scope: Scope) -> str:
     what = ("Team KB: the Personal KB projects of the people on the dev team the person asked about, private ones included"
             if scope.team else f"the Personal KB project “{scope.title}”, a private knowledge base of files and notes")
     desc = f"\nAbout it: {scope.description}" if scope.description else ""
+    if scope.instructions.strip():
+        desc += ("\n\nThe project's owner set these instructions for every chat here. Follow them unless they conflict with "
+                 f"the rules below:\n<instructions>\n{scope.instructions.strip()[:6000]}\n</instructions>")
     team = ("- Broad questions about people (what someone is working on, who knows about something) are answered from the "
             "source list below: which projects they are in, what the files are and how recent. Read the most recently updated "
             "files when that helps, and name the person who added each one.\n" if scope.team else "")
@@ -730,7 +734,7 @@ def project_chat(pid: int, b: ChatIn, user: User = Depends(pk.pk_user), db: Sess
         if c is None or c.project_id != pid or c.user_id != user.id:     # a teammate's chat is read-only
             raise HTTPException(404, "That chat does not exist.")
     p = a.project
-    scope = Scope(project_ids=[pid], source_ids=ids or None, title=p.name, description=p.description, user_name=user.name,
+    scope = Scope(project_ids=[pid], source_ids=ids or None, title=p.name, description=p.description, instructions=p.instructions or "", user_name=user.name,
                   note_project=pid if a.can_upload else None, user_id=user.id)
     return stream(Plan(scope=scope, question=question, chat_id=c.id if c else None,
                        new_chat={"project_id": pid, "user_id": user.id, "visitor": a.role == "visitor"}, source_ids=ids,
