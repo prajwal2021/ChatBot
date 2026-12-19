@@ -1,9 +1,9 @@
 "use client";
-import { Activity, BookOpenCheck, ChevronDown, FlaskConical, KeyRound, Lock, LogOut, Orbit, Settings, ShieldCheck } from "lucide-react";
+import { Activity, BarChart3, BookOpenCheck, ChevronDown, FlaskConical, KeyRound, Lock, LogOut, Orbit, Settings, ShieldCheck } from "lucide-react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
-import { api } from "@/lib/api";
+import { api, useApi } from "@/lib/api";
 import { initials, ROLE_HINT, ROLE_LABEL, useMe, type Me } from "@/lib/me";
 import { cn } from "@/lib/utils";
 import { Badge, Button, Card, inputCls, Label, useToast } from "./ui";
@@ -83,7 +83,61 @@ export function AccountSettings() {
       )}
       {me && <Profile me={me} />}
       <PasswordCard must={must} onDone={reload} />
+      {me?.personal_kb && !must && <UsageCard admin={me.is_admin} />}
     </div>
+  );
+}
+
+type Usage = { month: string; questions: number; chats: number; studio: number; added: number; projects: number; sources: number; bytes: number;
+  days?: { day: string; questions: number }[] };
+const mb = (n: number) => (n < 1048576 ? `${Math.max(1, Math.round(n / 1024))} KB` : `${(n / 1048576).toFixed(1)} MB`);
+
+/** Personal KB use this month: the numbers, a bar per day, what you keep; and, for admins, everyone's month. */
+function UsageCard({ admin }: { admin: boolean }) {
+  const mine = useApi<Usage>("/api/personal/usage");
+  const all = useApi<{ month: string; people: (Usage & { id: number; name: string })[]; total: Usage }>(admin ? "/api/personal/usage/everyone" : null);
+  const u = mine.data;
+  if (!u) return null;
+  const [y, m] = u.month.split("-").map(Number);
+  const daysIn = new Date(y, m, 0).getDate();
+  const per = new Map((u.days ?? []).map((d) => [Number(d.day.slice(8, 10)), d.questions]));
+  const top = Math.max(1, ...per.values());
+  const label = new Date(y, m - 1, 1).toLocaleDateString(undefined, { month: "long", year: "numeric" });
+  return (
+    <Card className="p-5 lg:col-span-2">
+      <div className="mb-4 flex items-baseline justify-between">
+        <h2 className="flex items-center gap-1.5 text-sm font-semibold"><BarChart3 className="size-4" /> Your Personal KB use</h2>
+        <span className="text-xs text-muted">{label}</span>
+      </div>
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+        {[["Questions asked", u.questions], ["New chats", u.chats], ["Studio documents", u.studio], ["Sources added", u.added]].map(([k, v]) => (
+          <div key={k as string} className="rounded-xl bg-subtle px-3.5 py-3"><p className="text-[22px] font-semibold tabular-nums">{(v as number).toLocaleString()}</p><p className="text-xs text-muted">{k}</p></div>
+        ))}
+      </div>
+      <div className="mt-4 flex h-16 items-end gap-[3px]" role="img" aria-label={`Questions per day in ${label}`}>
+        {Array.from({ length: daysIn }, (_, i) => {
+          const n = per.get(i + 1) ?? 0;
+          return <div key={i} title={`${label.split(" ")[0]} ${i + 1}: ${n} ${n === 1 ? "question" : "questions"}`} className={cn("flex-1 rounded-t", n ? "bg-ink" : "bg-neutral-200")} style={{ height: `${n ? Math.max(8, (n / top) * 100) : 4}%` }} />;
+        })}
+      </div>
+      <p className="mt-2 text-xs text-muted">{u.projects} {u.projects === 1 ? "project" : "projects"} you own · {u.sources.toLocaleString()} sources · {mb(u.bytes)} stored</p>
+      {admin && all.data && (
+        <div className="mt-6">
+          <h3 className="mb-2 text-[13px] font-semibold">Everyone this month <span className="font-normal text-muted">· admins only</span></h3>
+          <div className="overflow-hidden rounded-xl border border-line">
+            <table className="w-full text-left text-[13px]">
+              <thead className="bg-subtle text-xs text-muted"><tr><th className="px-3 py-2 font-medium">Person</th>{["Questions", "Chats", "Studio", "Added", "Stored"].map((h) => <th key={h} className="px-3 py-2 text-right font-medium">{h}</th>)}</tr></thead>
+              <tbody className="divide-y divide-line">
+                {all.data.people.filter((r) => r.questions || r.chats || r.added || r.sources).map((r) => (
+                  <tr key={r.id}><td className="px-3 py-2">{r.name}</td>{[r.questions, r.chats, r.studio, r.added].map((v, i) => <td key={i} className="px-3 py-2 text-right tabular-nums">{v.toLocaleString()}</td>)}<td className="px-3 py-2 text-right tabular-nums text-muted">{mb(r.bytes)}</td></tr>
+                ))}
+                <tr className="bg-subtle font-medium"><td className="px-3 py-2">Total</td>{[all.data.total.questions, all.data.total.chats, all.data.total.studio, all.data.total.added].map((v, i) => <td key={i} className="px-3 py-2 text-right tabular-nums">{v.toLocaleString()}</td>)}<td className="px-3 py-2 text-right tabular-nums">{mb(all.data.total.bytes)}</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+    </Card>
   );
 }
 

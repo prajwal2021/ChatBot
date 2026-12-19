@@ -4,6 +4,7 @@ import { useApi } from "@/lib/api";
 import { ToastProvider } from "@/components/ui";
 import { Bar, type Me } from "./bar";
 import { CommandPalette, Rail } from "./rail";
+import { Shortcuts } from "./shortcuts";
 
 /** Every Personal KB page: the dark bar on top, the side menu (chats from every project) on the left, ⌘K anywhere. */
 export default function PersonalLayout({ children }: { children: React.ReactNode }) {
@@ -19,6 +20,7 @@ export default function PersonalLayout({ children }: { children: React.ReactNode
         </div>
       </div>
       {on && <CommandPalette me={me.data} />}
+      {on && <Suspense><Shortcuts /></Suspense>}
     </ToastProvider>
   );
 }

@@ -1,5 +1,6 @@
 "use client";
 import { ArrowRight, ArrowUpRight, BookOpenCheck, Check, FlaskConical, KeyRound, Lock, LogIn, LogOut, Mail, Orbit, Radar, ShieldCheck, Users, X, type LucideIcon } from "lucide-react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { API } from "@/lib/api";
@@ -18,6 +19,7 @@ type Product = {
   href: (me: Me) => string;          // where it opens, inside this app ("/…") or elsewhere on the site ("//…" for AgentScope)
   external?: boolean;                 // another app on this site: full page load, and sign-in returns there with ?back=
   can: (me: Me) => boolean;           // what /api/me says this person may open
+  more?: string;                      // a page about the product, for anyone
 };
 
 const firstWhole = (me: Me) => me.kbs.find((k) => k.whole)?.key;
@@ -38,7 +40,7 @@ const PRODUCTS: Product[] = [
   { id: "personal", name: "Personal KB", group: "Your work", icon: Lock, tint: "bg-ink",
     tagline: "Your own files and notes, with an assistant that answers from them.",
     points: ["Upload PDFs, Word files and notes", "Private, or shared with a project team", "Answers cite the exact passage"],
-    href: () => "/personal", can: (me) => me.personal_kb },
+    href: () => "/personal", can: (me) => me.personal_kb, more: "/products/personal-kb" },
   { id: "team", name: "Team KB", group: "Your work", icon: Users, tint: "bg-sky-600",
     tagline: "Ask about what everyone on the dev team is working on.",
     points: ["Searches the team's Personal KB projects", "Ask about one person, a role or everyone", "Private to whoever asks"],
@@ -156,7 +158,12 @@ export default function ProductsPage() {
       <main id="products" className="relative mx-auto -mt-12 max-w-6xl scroll-mt-20 px-6 pb-20">
         <h2 className="sr-only">Products</h2>
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-          {PRODUCTS.map((p) => <ProductCard key={p.id} p={p} session={s} onOpen={() => open(p)} />)}
+          {PRODUCTS.map((p) => (
+            <div key={p.id} className="relative">
+              <ProductCard p={p} session={s} onOpen={() => open(p)} />
+              {p.more && <Link href={p.more} className="absolute bottom-6 right-6 z-10 text-[12.5px] font-medium text-muted underline-offset-2 hover:text-ink hover:underline">Learn more</Link>}
+            </div>
+          ))}
         </div>
 
         {/* how access works */}

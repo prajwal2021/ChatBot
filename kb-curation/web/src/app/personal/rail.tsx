@@ -144,7 +144,7 @@ export function Rail({ me }: { me?: Me }) {
   const [newOpen, setNewOpen] = useState(false);
   const newRef = useRef<HTMLDivElement>(null);
   // your choice if you made one; otherwise icons only on smaller screens, so the chat keeps its room
-  useEffect(() => { const saved = localStorage.getItem("pk-rail"); setNarrow(saved ? saved === "narrow" : window.innerWidth < 1360); }, []);   // eslint-disable-line react-hooks/set-state-in-effect
+  useEffect(() => { const saved = localStorage.getItem("pk-rail"); setNarrow(window.innerWidth < 768 || (saved ? saved === "narrow" : window.innerWidth < 1360)); }, []);   // eslint-disable-line react-hooks/set-state-in-effect
   useEffect(() => {
     if (!newOpen) return;
     const h = (e: MouseEvent) => { if (newRef.current && !newRef.current.contains(e.target as Node)) setNewOpen(false); };
@@ -152,6 +152,13 @@ export function Rail({ me }: { me?: Me }) {
     return () => window.removeEventListener("mousedown", h);
   }, [newOpen]);
   const toggle = () => setNarrow((n) => { localStorage.setItem("pk-rail", n ? "wide" : "narrow"); return !n; });
+  useEffect(() => {                                           // ⌘. shows or hides the menu; N (off a project) opens New chat
+    const t = () => setNarrow((n) => { localStorage.setItem("pk-rail", n ? "wide" : "narrow"); return !n; });
+    const nc = () => { setNarrow(false); setNewOpen(true); };
+    window.addEventListener("pk:rail", t);
+    window.addEventListener("pk:new-chat", nc);
+    return () => { window.removeEventListener("pk:rail", t); window.removeEventListener("pk:new-chat", nc); };
+  }, []);
   const openId = Number(params.get("chat") ?? 0);
   const isActive = (c: RailChat) => c.id === openId && (c.team ? path === "/personal/team" : path === `/personal/${c.project_id}`);
   const groups = useMemo(() => {

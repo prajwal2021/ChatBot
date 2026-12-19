@@ -10,10 +10,12 @@ from __future__ import annotations
 import io
 import re
 import secrets
+from datetime import datetime, timezone
+
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import Response
 from pydantic import BaseModel
-from sqlalchemy import select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from . import ai, personal as pk
@@ -216,3 +218,53 @@ def shared(token: str, user: User = Depends(current_user), db: Session = Depends
             "messages": [{"id": m.id, "role": m.role, "content": m.content, "at": m.created_at, "citations": m.citations or [],
                           "meta": {k: v for k, v in (m.meta or {}).items() if k in ("steps", "via")}} for m in msgs]}
 
+
+
+# ── usage ─────────────────────────────────────────────────────────────────────
+
+def _month(month: str) -> tuple[datetime, datetime]:
+    """The first moment of a month (YYYY-MM, default this one) and of the next, in UTC."""
+    try:
+        start = datetime.strptime(month, "%Y-%m").replace(tzinfo=timezone.utc) if month else now().replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+    except ValueError:
+        raise HTTPException(400, "Give the month as YYYY-MM.")
+    return start, (start.replace(year=start.year + 1, month=1) if start.month == 12 else start.replace(month=start.month + 1))
+
+
+def usage_of(db: Session, uid: int, start: datetime, end: datetime) -> dict:
+    """What one person did in Personal KB in [start, end), and what they keep there now."""
+    days = dict(db.execute(select(func.date(PkMessage.created_at), func.count()).join(PkChat, PkChat.id == PkMessage.chat_id)
+                           .where(PkChat.user_id == uid, PkMessage.role == "user", PkMessage.created_at >= start, PkMessage.created_at < end)
+                           .group_by(func.date(PkMessage.created_at))).all())
+    mine = select(PkProject.id).where(PkProject.owner_id == uid)
+    return {
+        "questions": sum(days.values()),
+        "chats": db.scalar(select(func.count()).select_from(PkChat).where(PkChat.user_id == uid, PkChat.created_at >= start, PkChat.created_at < end)) or 0,
+        "studio": db.scalar(select(func.count()).select_from(PkSource).where(PkSource.user_id == uid, PkSource.created_at >= start, PkSource.created_at < end,
+                                                                           PkSource.tags.contains(["studio"]))) or 0,
+        "added": db.scalar(select(func.count()).select_from(PkSource).where(PkSource.user_id == uid, PkSource.created_at >= start, PkSource.created_at < end)) or 0,
+        "projects": db.scalar(select(func.count()).select_from(PkProject).where(PkProject.owner_id == uid)) or 0,
+        "sources": db.scalar(select(func.count()).select_from(PkSource).where(PkSource.project_id.in_(mine))) or 0,
+        "bytes": db.scalar(select(func.coalesce(func.sum(PkSource.size), 0)).where(PkSource.project_id.in_(mine))) or 0,
+        "days": [{"day": d.isoformat(), "questions": n} for d, n in sorted(days.items())],
+    }
+
+
+@router.get("/usage")
+def my_usage(month: str = "", user: User = Depends(pk.pk_user), db: Session = Depends(get_db)):
+    """Your Personal KB use this month (or `month`): questions, chats, Studio documents, sources added, and what you keep."""
+    start, end = _month(month)
+    return {"month": start.strftime("%Y-%m"), **usage_of(db, user.id, start, end)}
+
+
+@router.get("/usage/everyone")
+def everyone_usage(month: str = "", user: User = Depends(pk.pk_user), db: Session = Depends(get_db)):
+    """Admins: everyone's Personal KB use for the month, busiest first."""
+    if not user.is_admin:
+        raise HTTPException(403, "Admins only")
+    start, end = _month(month)
+    people = db.scalars(select(User).where(or_(User.is_admin.is_(True), User.personal_kb.is_(True))).order_by(User.name)).all()
+    rows = [{"id": u.id, "name": u.name, **{k: v for k, v in usage_of(db, u.id, start, end).items() if k != "days"}} for u in people]
+    rows.sort(key=lambda r: (-r["questions"], r["name"].lower()))
+    return {"month": start.strftime("%Y-%m"), "people": rows,
+            "total": {k: sum(r[k] for r in rows) for k in ("questions", "chats", "studio", "added", "sources", "bytes")}}

@@ -10,6 +10,7 @@ import { RichMarkdown } from "@/components/chat/markdown";
 import { API, api, useApi } from "@/lib/api";
 import { Avatar, Badge, Button, Drawer, ErrorNote, inputCls, Label, Loading, Modal, Tabs, ToastProvider, useToast } from "@/components/ui";
 import { ago, cn } from "@/lib/utils";
+import { ProjectSkeleton } from "../skeleton";
 import { PK_OFF, type Me } from "../bar";
 import { TeamPicker, type Member, type Project } from "../team";
 import { Composer, Starters, Thread, useAssistant, type Mention, type Msg } from "../assistant";
@@ -85,6 +86,7 @@ function Personal() {
     if (dirty.current && !window.confirm("Discard the changes you have not saved?")) return false;
     dirty.current = false;
     setOpen(next);
+    if (next) setPane("chat");                                       // on a phone, the source opens where the chat is
     return true;
   };
   useEffect(() => {
@@ -151,6 +153,7 @@ function Personal() {
   const [renaming, setRenaming] = useState<string | null>(null);
   const [inClaude, setInClaude] = useState(false);
   const [sharing, setSharing] = useState(false);
+  const [pane, setPane] = useState<"chat" | "sources">("chat");    // on a phone: which of the two panels shows
   const [studio, setStudio] = useState<StudioKind | "" | null>(null);    // open: the kind to start on ("" = default)
   const editChat = async (b: { title?: string; starred?: boolean }) => {
     if (!chat) return;
@@ -215,7 +218,7 @@ function Personal() {
       </div>
     );
   }
-  if (!p) return <div className="flex h-full flex-col bg-subtle"><Loading /></div>;
+  if (!p) return <ProjectSkeleton />;
 
   const visitor = p.role === "visitor";
   const people = [p.owner, ...p.team.map((m) => ({ id: m.user_id, name: m.name }))];
@@ -225,34 +228,41 @@ function Personal() {
       onDragOver={(e) => { if (p.can_upload && e.dataTransfer.types.includes("Files")) { e.preventDefault(); setDrag(true); } }}
       onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDrag(false); }}
       onDrop={(e) => { e.preventDefault(); setDrag(false); if (p.can_upload && e.dataTransfer.files.length) upload(e.dataTransfer.files); }}>
-      <div className="flex shrink-0 items-center gap-3 border-b border-line bg-white px-6 py-3">
-        <Link href="/personal" className="flex items-center gap-1 text-[13px] text-muted hover:text-ink"><ArrowLeft className="size-3.5" /> Projects</Link>
+      <div className="flex shrink-0 items-center gap-3 border-b border-line bg-white px-4 py-3 sm:px-6">
+        <Link href="/personal" aria-label="Projects" className="flex shrink-0 items-center gap-1 text-[13px] text-muted hover:text-ink"><ArrowLeft className="size-3.5" /><span className="hidden sm:inline">Projects</span></Link>
         <div className="min-w-0">
           <div className="flex items-center gap-2">
             <h1 className="truncate text-lg font-semibold tracking-tight">{p.name}</h1>
             {p.is_public && <Badge tone="blue">Public</Badge>}
-            {p.role === "owner" ? <span className="inline-flex h-[22px] items-center rounded-full bg-brand-soft px-2 text-xs font-medium text-brand">You own</span>
+            {p.role === "owner" ? <span className="hidden h-[22px] shrink-0 items-center rounded-full bg-brand-soft px-2 text-xs font-medium text-brand sm:inline-flex">You own</span>
               : <Badge>{visitor ? "Visitor · read-only" : "Member"}</Badge>}
           </div>
           <p className="truncate text-xs text-muted">{p.role === "owner" ? p.description : `Owner: ${p.owner.name}${p.description ? ` · ${p.description}` : ""}`}</p>
         </div>
-        <div className="ml-auto flex items-center gap-2">
+        <div className="ml-auto flex shrink-0 items-center gap-2">
           {!visitor && (
             <button onClick={() => setPanel("team")} className="flex items-center gap-2 rounded-lg px-1.5 py-1 hover:bg-subtle" aria-label="Team">
-              <span className="flex">{people.slice(0, 5).map((x, i) => <Avatar key={x.id} id={x.id} name={x.name} className={cn("size-6 border-2 border-white text-[10px]", i > 0 && "-ml-1.5")} />)}</span>
-              <span className="inline-flex h-8 items-center gap-1.5 rounded-[10px] border border-line bg-white px-3 text-[13px] font-medium"><Users className="size-3.5" /> Team</span>
+              <span className="hidden sm:flex">{people.slice(0, 5).map((x, i) => <Avatar key={x.id} id={x.id} name={x.name} className={cn("size-6 border-2 border-white text-[10px]", i > 0 && "-ml-1.5")} />)}</span>
+              <span className="inline-flex h-8 items-center gap-1.5 rounded-[10px] border border-line bg-white px-2.5 text-[13px] font-medium sm:px-3"><Users className="size-3.5" /><span className="hidden sm:inline">Team</span></span>
             </button>
           )}
-          {p.role === "owner" && <Button size="sm" onClick={() => setPanel("settings")}><Settings className="size-3.5" /> Settings</Button>}
+          {p.role === "owner" && <Button size="sm" onClick={() => setPanel("settings")} aria-label="Project settings"><Settings className="size-3.5" /><span className="hidden sm:inline">Settings</span></Button>}
         </div>
       </div>
       {visitor && <p className="mx-4 mt-3 flex items-center gap-2 rounded-[10px] border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900"><Eye className="size-3.5 shrink-0" /> You&apos;re viewing a public KB. You can read files and ask questions; your chats are private to you.</p>}
       <input ref={file} type="file" multiple className="hidden" accept={list.data?.types.join(",")} onChange={(e) => e.target.files?.length && upload(e.target.files)} />
 
       {/* while a cited passage is open beside the chat, the sources list steps aside to give them room */}
-      <div className={cn("grid min-h-0 flex-1 gap-4 p-4", cite && !open ? "grid-cols-[minmax(0,1fr)]" : "grid-cols-[minmax(280px,340px)_minmax(0,1fr)]")}>
+      {/* a phone has room for one panel: switch between the chat and the sources */}
+      <div className="mx-3 mt-3 grid grid-cols-2 rounded-xl border border-line bg-white p-1 md:hidden" role="tablist" aria-label="Show">
+        {(["chat", "sources"] as const).map((v) => (
+          <button key={v} role="tab" aria-selected={pane === v} onClick={() => setPane(v)}
+            className={cn("rounded-lg py-1.5 text-[13px] font-medium", pane === v ? "bg-ink text-white" : "text-neutral-600")}>{v === "chat" ? "Chat" : `Sources${all.length ? ` (${all.length})` : ""}`}</button>
+        ))}
+      </div>
+      <div className={cn("grid min-h-0 flex-1 grid-cols-1 gap-4 p-3 md:p-4", cite && !open ? "md:grid-cols-[minmax(0,1fr)]" : "md:grid-cols-[minmax(280px,340px)_minmax(0,1fr)]")}>
         {/* sources */}
-        <section className={cn("flex min-h-0 flex-col overflow-hidden rounded-2xl border border-line bg-white", cite && !open && "hidden")}>
+        <section className={cn("min-h-0 flex-col overflow-hidden rounded-2xl border border-line bg-white", pane === "sources" ? "flex" : "hidden md:flex", cite && !open && "md:hidden")}>
           <div className="border-b border-line p-4">
             <div className="flex items-center justify-between">
               <h2 className="text-sm font-semibold">Sources</h2>
@@ -335,7 +345,7 @@ function Personal() {
         </section>
 
         {/* chat, or the source that is open */}
-        <section className="relative flex min-h-0 flex-col overflow-hidden rounded-2xl border border-line bg-white">
+        <section className={cn("relative min-h-0 flex-col overflow-hidden rounded-2xl border border-line bg-white md:flex", pane === "chat" || open ? "flex" : "hidden")}>
           {open && (
             <SourceView key={open === "new-note" ? "new" : open.id} base={base} id={open === "new-note" ? null : open.id} snippet={open === "new-note" ? undefined : open.snippet}
               canEdit={(s) => p.role === "owner" || (p.can_upload && s.mine)}
@@ -363,8 +373,8 @@ function Personal() {
                 )}
                 {chat?.mine && <Button size="sm" disabled={asking} onClick={() => setSharing(true)} title="Share or export this chat" aria-label="Share or export"><Share2 className="size-3.5" /></Button>}
                 {chat?.mine && <Button size="sm" disabled={asking} onClick={() => setInClaude(true)} title="Open in Claude: carry this chat on there" aria-label="Open in Claude"><Sparkles className="size-3.5 text-[#d97757]" /><span className="hidden 2xl:inline">Open in Claude</span></Button>}
-                <Button size="sm" disabled={asking} onClick={() => setHistory((h) => !h)}><History className="size-3.5" /> Chats{chats.data?.length ? ` (${chats.data.length})` : ""}</Button>
-                <Button size="sm" disabled={asking} onClick={newChat}><MessageSquarePlus className="size-3.5" /> New chat</Button>
+                <Button size="sm" disabled={asking} onClick={() => setHistory((h) => !h)} aria-label="Chats"><History className="size-3.5" /><span className="hidden sm:inline">Chats{chats.data?.length ? ` (${chats.data.length})` : ""}</span></Button>
+                <Button size="sm" disabled={asking} onClick={newChat} aria-label="New chat"><MessageSquarePlus className="size-3.5" /><span className="hidden sm:inline">New chat</span></Button>
               </div>
               {history && (
                 <div className="absolute right-4 top-14 z-20 max-h-[60%] w-80 overflow-y-auto rounded-xl border border-line bg-white p-1 shadow-lg">
@@ -648,7 +658,7 @@ function CitePanel({ base, cite, onClose, onOpen }: { base: string; cite: Cite; 
   const body = s?.text ?? "";
   const at = body ? body.indexOf(cite.snippet.slice(0, 160)) : -1;
   return (
-    <aside aria-label={`Source ${cite.n}: ${cite.title}`} className="slidein flex w-[min(440px,48%)] shrink-0 flex-col border-l border-line bg-white">
+    <aside aria-label={`Source ${cite.n}: ${cite.title}`} className="slidein flex w-[min(440px,48%)] shrink-0 flex-col border-l border-line bg-white max-md:absolute max-md:inset-0 max-md:z-20 max-md:w-full max-md:border-l-0">
       <div className="flex items-start gap-2.5 border-b border-line px-4 py-3">
         <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-blue-50 text-blue-600"><FileText className="size-4" /></span>
         <div className="min-w-0 flex-1">
