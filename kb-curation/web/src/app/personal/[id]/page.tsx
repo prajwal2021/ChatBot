@@ -1,10 +1,12 @@
 "use client";
-import { AlertTriangle, ArrowLeft, BookOpenCheck, Check, Download, ExternalLink, Eye, FileText, Globe, History, Link2, Loader2, Lock, MessageSquare, MessageSquarePlus, NotebookPen, Pencil, Plus, RefreshCw, ScanText, Search, Settings, SlidersHorizontal, Sparkles, Star, Tag, Trash2, Upload, Users, X } from "lucide-react";
+import { AlertTriangle, ArrowLeft, BookOpenCheck, Check, Download, ExternalLink, Eye, FileText, Globe, History, Link2, Loader2, Lock, MessageSquare, MessageSquarePlus, NotebookPen, Pencil, Plus, RefreshCw, ScanText, Search, Settings, Share2, SlidersHorizontal, Sparkles, Star, Tag, Trash2, Upload, Users, Wand2, X } from "lucide-react";
 import Link from "next/link";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { chatsChanged } from "../rail";
 import { OpenInClaude } from "../claude";
+import { ShareExport, STUDIO, StudioDialog, type StudioKind } from "../studio";
+import { RichMarkdown } from "@/components/chat/markdown";
 import { API, api, useApi } from "@/lib/api";
 import { Avatar, Badge, Button, Drawer, ErrorNote, inputCls, Label, Loading, Modal, Tabs, ToastProvider, useToast } from "@/components/ui";
 import { ago, cn } from "@/lib/utils";
@@ -23,7 +25,7 @@ type Source = {
 };
 type Sources = { sources: Source[]; ai: boolean; max_file_mb: number; types: string[]; bytes: number };
 // type Cite: moved to ../answer.tsx; type Msg: ../assistant.tsx
-type Chat = { id: number; title: string; updated_at: string; by: string; mine: boolean; starred?: boolean };
+type Chat = { id: number; title: string; updated_at: string; by: string; mine: boolean; starred?: boolean; share_token?: string | null };
 type Full = Project & { team: (Member & { added_at: string })[] };
 
 const size = (n: number) => (n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixed(0)} KB` : `${(n / 1048576).toFixed(1)} MB`);
@@ -148,6 +150,8 @@ function Personal() {
   const newChat = () => { if (asking || !show(null)) return; setChat(null); setMsgs([]); setHistory(false); setCite(null); setScope([]); };
   const [renaming, setRenaming] = useState<string | null>(null);
   const [inClaude, setInClaude] = useState(false);
+  const [sharing, setSharing] = useState(false);
+  const [studio, setStudio] = useState<StudioKind | "" | null>(null);    // open: the kind to start on ("" = default)
   const editChat = async (b: { title?: string; starred?: boolean }) => {
     if (!chat) return;
     try { const c = await api<Chat>(`${base}/chats/${chat.id}`, { method: "PATCH", body: b }); setChat((cur) => (cur ? { ...cur, ...c } : cur)); chats.reload(); chatsChanged(); }
@@ -252,6 +256,8 @@ function Personal() {
           <div className="border-b border-line p-4">
             <div className="flex items-center justify-between">
               <h2 className="text-sm font-semibold">Sources</h2>
+              {p.can_upload && ready.length > 0 && <button onClick={() => setStudio("")} title="Studio: write a briefing, FAQ, study guide, timeline or comparison from these sources"
+                className="ml-2 mr-auto inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[12px] font-medium text-violet-700 hover:bg-violet-50"><Wand2 className="size-3.5" /> Studio</button>}
               <span className="text-xs tabular-nums text-muted">{all.length ? `${all.length} · ${size(list.data?.bytes ?? 0)}` : ""}</span>
             </div>
             <p className="mt-1 flex items-start gap-1.5 text-xs text-muted">
@@ -355,6 +361,7 @@ function Personal() {
                       <Star className="size-3.5" fill={chat.starred ? "currentColor" : "none"} /></button>}
                   </h2>
                 )}
+                {chat?.mine && <Button size="sm" disabled={asking} onClick={() => setSharing(true)} title="Share or export this chat" aria-label="Share or export"><Share2 className="size-3.5" /></Button>}
                 {chat?.mine && <Button size="sm" disabled={asking} onClick={() => setInClaude(true)} title="Open in Claude: carry this chat on there" aria-label="Open in Claude"><Sparkles className="size-3.5 text-[#d97757]" /><span className="hidden 2xl:inline">Open in Claude</span></Button>}
                 <Button size="sm" disabled={asking} onClick={() => setHistory((h) => !h)}><History className="size-3.5" /> Chats{chats.data?.length ? ` (${chats.data.length})` : ""}</Button>
                 <Button size="sm" disabled={asking} onClick={newChat}><MessageSquarePlus className="size-3.5" /> New chat</Button>
@@ -381,6 +388,7 @@ function Personal() {
                 onScroll={(e) => { const t = e.currentTarget; atBottom.current = t.scrollHeight - t.scrollTop - t.clientHeight < 80; }}>
                 {msgs.length === 0 ? (
                   <ProjectHome p={p} ready={ready.length} readOnly={readOnly} chats={chats.data ?? []} onAsk={(t) => ask(t)} onOpen={(cid) => loadChat(cid)}
+                    onStudio={p.can_upload && ready.length ? (k) => setStudio(k) : undefined}
                     onInstructions={p.role === "owner" ? () => setPanel("settings") : undefined} />
                 ) : (
                   <>
@@ -413,6 +421,9 @@ function Personal() {
       </div>
       {drag && <div className="pointer-events-none fixed inset-0 z-50 flex items-center justify-center bg-ink/40"><p className="rounded-2xl bg-white px-8 py-6 text-base font-semibold shadow-xl">Drop to add to {p.name}</p></div>}
       {linking && <AddLink base={base} onClose={() => setLinking(false)} onAdded={() => { setLinking(false); list.reload(); project.reload(); }} />}
+      {sharing && chat && <ShareExport base={base} chat={chat} onClose={() => setSharing(false)} onChanged={(t) => setChat((c) => (c ? { ...c, share_token: t } : c))} />}
+      {studio !== null && <StudioDialog base={base} start={studio || undefined} sources={picked.length < ready.length ? picked.map((x) => ({ id: x.id, title: x.title })) : []}
+        onClose={() => setStudio(null)} onDone={(nid) => { setStudio(null); list.reload(); project.reload(); show({ id: nid }); }} />}
       {inClaude && chat && <OpenInClaude chat={chat} project={p.name} onClose={() => { setInClaude(false); if (chat) loadChat(chat.id); }} />}
       {panel === "team" && <TeamPanel base={base} p={p} meId={me.data?.id} onClose={() => setPanel(null)} onSaved={() => { project.reload(); setPanel(null); }} />}
       {panel === "settings" && <SettingsPanel base={base} p={p} onClose={() => setPanel(null)} onSaved={() => { project.reload(); setPanel(null); }} />}
@@ -553,8 +564,9 @@ function Answer({ text, cites, onCite }: { text: string; cites: Cite[]; onCite: 
 */
 
 /** What an empty chat shows: the project at a glance, its instructions, ways to start, and your chats here. */
-function ProjectHome({ p, ready, readOnly, chats, onAsk, onOpen, onInstructions }: {
+function ProjectHome({ p, ready, readOnly, chats, onAsk, onOpen, onInstructions, onStudio }: {
   p: Full; ready: number; readOnly: boolean; chats: Chat[]; onAsk: (t: string) => void; onOpen: (cid: number) => void; onInstructions?: () => void;
+  onStudio?: (k: StudioKind) => void;
 }) {
   const starters = ready
     ? ["Give me an overview of what these sources cover", "What are the key dates, deadlines and numbers?", "Turn the main procedure into a step-by-step checklist", "What questions do these sources leave unanswered?"]
@@ -590,6 +602,19 @@ function ProjectHome({ p, ready, readOnly, chats, onAsk, onOpen, onInstructions 
         </button>
       )}
       {!readOnly && <Starters onPick={onAsk} items={starters} />}
+      {onStudio && (
+        <div className="mt-7">
+          <p className="mb-2 flex items-center gap-1.5 text-[11.5px] font-semibold uppercase tracking-wide text-neutral-500"><Wand2 className="size-3.5" /> Create from your sources</p>
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
+            {STUDIO.map((t) => (
+              <button key={t.kind} onClick={() => onStudio(t.kind)} title={t.hint}
+                className="flex flex-col items-start gap-1.5 rounded-xl border border-line bg-white p-3 text-left transition-all hover:-translate-y-px hover:border-violet-300 hover:shadow-sm">
+                <t.icon className="size-4 text-violet-600" /><span className="text-[12.5px] font-medium">{t.label}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
       {!!mine.length && (
         <div className="mt-8">
           <p className="mb-2 text-[11.5px] font-semibold uppercase tracking-wide text-neutral-500">Your chats here</p>
@@ -801,9 +826,10 @@ function SourceView({ base, id, snippet, canEdit, onClose, onSaved, onGone, onDi
       ) : (
         <div className="scroll-thin min-h-0 flex-1 overflow-y-auto px-6 py-5">
           {!body ? <p className="text-sm text-muted">{s?.status === "indexing" ? "The text shows here once the file is read." : "Nothing to show."}</p> : (
+            note && at < 0 ? <RichMarkdown text={body} /> : (      // a note reads as a document; a highlighted passage stays plain
             <pre className="whitespace-pre-wrap break-words font-sans text-sm leading-relaxed">
               {at >= 0 ? <>{body.slice(0, at)}<mark ref={mark} className="rounded bg-yellow-200 px-0.5">{body.slice(at, at + snippet!.length)}</mark>{body.slice(at + snippet!.length)}</> : body}
-            </pre>
+            </pre>)
           )}
           {s?.cut && <p className="mt-4 text-xs text-muted">Only the first part is shown here. The whole file is indexed.</p>}
         </div>

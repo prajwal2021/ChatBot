@@ -822,7 +822,8 @@ def original(pid: int, sid: int, user: User = Depends(pk_user), db: Session = De
 
 def chat_dict(c: PkChat, me: User, by: str) -> dict:
     return {"id": c.id, "title": c.title, "updated_at": c.updated_at, "by": by, "mine": c.user_id == me.id,
-            "starred": bool(c.starred) and c.user_id == me.id, "project_id": c.project_id}
+            "starred": bool(c.starred) and c.user_id == me.id, "project_id": c.project_id,
+            "share_token": c.share_token if c.user_id == me.id else None}
 
 
 def message_dict(m: PkMessage) -> dict:
