@@ -6,6 +6,7 @@ import { Suspense, useState, type ReactNode } from "react";
 import { api, useApi } from "@/lib/api";
 import { useUrlState } from "@/lib/url-state";
 import { ago, cn } from "@/lib/utils";
+import { ProjectCardsSkeleton } from "./skeleton";
 import { Avatar, Badge, Button, ErrorNote, inputCls, Label, Loading, Modal, Tabs, ToastProvider, useToast } from "@/components/ui";
 import { PK_OFF, TEAM_NOTE, type Me } from "./bar";
 import { TeamPicker, type Member, type Project } from "./team";
@@ -50,7 +51,7 @@ function Projects() {
         {me.data?.team_role && tab === "mine" && <p className="-mt-1 mb-4 flex items-center gap-1.5 text-xs text-muted"><Users className="size-3.5" /> {TEAM_NOTE}</p>}
 
         {tab === "mine" ? (
-          mine.error && !mine.data ? <ErrorNote>{mine.error}</ErrorNote> : !mine.data ? <Loading /> : (
+          mine.error && !mine.data ? <ErrorNote>{mine.error}</ErrorNote> : !mine.data ? <ProjectCardsSkeleton /> : (
             !mine.data.projects.length && !canCreate ? (
               <p className="rounded-2xl border border-dashed border-neutral-300 px-6 py-12 text-center text-sm text-muted">You&apos;re not in any project yet. Ask a project owner to add you.</p>
             ) : (

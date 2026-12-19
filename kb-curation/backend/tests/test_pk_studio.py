@@ -83,3 +83,48 @@ def test_studio_export_and_share(env, monkeypatch, tmp_path) -> None:
         assert c.get(f"/api/personal/shared/{tok}").status_code == 404
     finally:
         app.dependency_overrides.clear()
+
+
+@needs_db
+def test_usage_for_you_and_for_admins(env, monkeypatch) -> None:
+    from datetime import timedelta
+
+    from fastapi.testclient import TestClient
+
+    from app.db import get_db
+    from app.main import app
+    from app.models import PkChat, PkMessage, PkProject, PkSource, User, now
+    from app.users import current_user
+
+    s = env[0]
+    pat = User(name="Pat", password_hash="x", personal_kb=True)
+    ada = User(name="Ada", password_hash="x", is_admin=True, role="admin")
+    s.add_all([pat, ada])
+    s.flush()
+    p = PkProject(name="Handbook", owner_id=pat.id)
+    s.add(p)
+    s.flush()
+    s.add_all([PkSource(project_id=p.id, user_id=pat.id, kind="note", title="A", text="x", size=1000, status="ready"),
+               PkSource(project_id=p.id, user_id=pat.id, kind="note", title="Brief", text="y", size=500, status="ready", tags=["studio", "briefing"])])
+    c1 = PkChat(project_id=p.id, user_id=pat.id, title="t")
+    s.add(c1)
+    s.flush()
+    s.add_all([PkMessage(chat_id=c1.id, user_id=pat.id, role="user", content="q1"), PkMessage(chat_id=c1.id, user_id=pat.id, role="assistant", content="a"),
+               PkMessage(chat_id=c1.id, user_id=pat.id, role="user", content="q2"),
+               PkMessage(chat_id=c1.id, user_id=pat.id, role="user", content="old", created_at=now() - timedelta(days=70))])
+    s.commit()
+    who = {"u": pat}
+    app.dependency_overrides[get_db] = lambda: s
+    app.dependency_overrides[current_user] = lambda: who["u"]
+    c = TestClient(app)
+    try:
+        u = c.get("/api/personal/usage").json()
+        assert (u["questions"], u["chats"], u["studio"], u["added"], u["projects"], u["sources"], u["bytes"]) == (2, 1, 1, 2, 1, 2, 1500)
+        assert len(u["days"]) == 1 and u["days"][0]["questions"] == 2               # the old question is another month
+        assert c.get("/api/personal/usage?month=nope").status_code == 400
+        assert c.get("/api/personal/usage/everyone").status_code == 403            # not an admin
+        who["u"] = ada
+        e = c.get("/api/personal/usage/everyone").json()
+        assert [r["name"] for r in e["people"]][0] == "Pat" and e["total"]["questions"] == 2 and e["total"]["bytes"] == 1500
+    finally:
+        app.dependency_overrides.clear()

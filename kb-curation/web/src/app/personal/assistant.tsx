@@ -398,6 +398,11 @@ export function Composer({ value, onChange, onSend, onStop, busy, placeholder, o
 }) {
   const box = useRef<HTMLTextAreaElement>(null);
   const [hi, setHi] = useState(0);
+  useEffect(() => {                                           // C: write in the message box
+    const f = () => box.current?.focus();
+    window.addEventListener("pk:compose", f);
+    return () => window.removeEventListener("pk:compose", f);
+  }, []);
   useEffect(() => {
     const t = box.current;
     if (!t) return;
