@@ -561,6 +561,8 @@ class PkChat(Base):
     about: Mapped[str | None] = mapped_column(String(20))                 # Team KB: everyone | manager | member | user:<id>; None: a project chat
     title: Mapped[str] = mapped_column(Text, default="New chat")
     starred: Mapped[bool] = mapped_column(Boolean, default=False)         # pinned to the top of its owner's Starred list
+    share_token: Mapped[str | None] = mapped_column(String(40), unique=True)   # set: readable by anyone signed in with the link
+    shared_at: Mapped[datetime | None] = mapped_column(TS)
     created_at: Mapped[datetime] = mapped_column(TS, default=now)
     updated_at: Mapped[datetime] = mapped_column(TS, default=now)
 

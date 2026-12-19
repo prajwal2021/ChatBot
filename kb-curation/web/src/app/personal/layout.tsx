@@ -12,9 +12,9 @@ export default function PersonalLayout({ children }: { children: React.ReactNode
   return (
     <ToastProvider>
       <div className="flex h-full flex-col">
-        <Bar me={me.data} />
+        <div className="print:hidden"><Bar me={me.data} /></div>
         <div className="flex min-h-0 flex-1">
-          {on && <Suspense><Rail me={me.data} /></Suspense>}
+          {on && <div className="flex print:hidden"><Suspense><Rail me={me.data} /></Suspense></div>}
           <div className="relative min-h-0 min-w-0 flex-1">{children}</div>
         </div>
       </div>
