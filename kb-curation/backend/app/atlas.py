@@ -324,7 +324,7 @@ def read_part(db: Session, t: AtlasThread, a: int, b: int) -> None:
            + f"\n\nKnown topics: {', '.join(known_topics(db, t.user_id)) or '(none yet)'}"
            + (f"\n\nThe end of the earlier part, for context only (do not take items from it):\n<<<\n{before}\n>>>" if before else "")
            + f"\n\nThis part:\n<<<\n{part}\n>>>")
-    out = ai.ask_json(READ_SYSTEM, msg, kind="personal", max_tokens=5000, timeout=240, area=AREA)
+    out = ai.ask_json(READ_SYSTEM, msg, kind="atlas", max_tokens=5000, timeout=240, area=AREA)
     if isinstance(out.get("summary"), str) and out["summary"].strip():
         t.summary = out["summary"].strip()[:4000]
     title = str(out.get("title") or "").strip().strip('"“”')[:300]
@@ -519,7 +519,7 @@ def place(db: Session, t: AtlasThread) -> None:
         msg = (f"The conversation (id {t.id}, {on(t.last_at)}"
                + (f", Claude project “{t.claude_project}”" if t.claude_project else "") + (f", folder {t.folder}" if t.folder else "")
                + f"):\n{card(db, t)}\n\nTheir projects:\n{plist}\n\nCandidate conversations:\n{clist}")
-        out = ai.ask_json(PLACE_SYSTEM, msg, kind="personal", max_tokens=1500, timeout=120, area=AREA)
+        out = ai.ask_json(PLACE_SYSTEM, msg, kind="atlas", max_tokens=1500, timeout=120, area=AREA)
     if not t.placed_by_person:
         by = {p.id: p for p in projects}
         p = by.get(out.get("project")) if isinstance(out.get("project"), int) else None
@@ -584,7 +584,7 @@ def settle(db: Session, t: AtlasThread) -> None:
            + "\n".join(f"- [{i.kind}{', ' + i.status if i.status else ''}] {i.text}" + (f" ({i.detail})" if i.detail else "") for i in mine)
            + "\n\nStill open from this and earlier conversations:\n"
            + "\n".join(f"- id {i.id} [{i.kind}, {i.status}] {i.text} (from “{title}”)" for i, title in older))
-    out = ai.ask_json(SETTLE_SYSTEM, msg, kind="personal", max_tokens=1500, timeout=120, area=AREA)
+    out = ai.ask_json(SETTLE_SYSTEM, msg, kind="atlas", max_tokens=1500, timeout=120, area=AREA)
     shown = {i.id: i for i, _ in older}
     for u in out.get("updates") or []:
         it = shown.get(u.get("id")) if isinstance(u, dict) else None
@@ -630,7 +630,7 @@ def brief(db: Session, project_id: int) -> None:
            + f"\n\nTasks still open:\n{lines(pick('task', 'open', 30))}"
            + f"\n\nQuestions still open:\n{lines(pick('question', 'open', 15))}"
            + f"\n\nRecently finished:\n{lines([i for i in items if i.kind == 'milestone'][:12])}")
-    out = ai.ask_json(BRIEF_SYSTEM, msg, kind="personal", max_tokens=1500, timeout=120, area=AREA)
+    out = ai.ask_json(BRIEF_SYSTEM, msg, kind="atlas", max_tokens=1500, timeout=120, area=AREA)
     if str(out.get("summary") or "").strip():
         p.summary = str(out["summary"]).strip()[:2000]
     p.left_off = str(out.get("left_off") or "").strip()[:1000]
@@ -813,6 +813,6 @@ def ask(db: Session, user: User, question: str, project_id: int | None = None, h
     ctx = "\n\n".join(f"[{e['n']}] From “{e['title']}” ({on(e['when'])}):\n{e['body']}" for e in entries)
     msgs = [*[{"role": m["role"], "content": m["content"]} for m in history[-6:]],
             {"role": "user", "content": f"{briefs}Entries:\n\n{ctx}\n\nQuestion: {question}"}]
-    text = ai.ask(ASK_SYSTEM, msgs, kind="personal", max_tokens=3000, timeout=120, area=AREA)
+    text = ai.ask(ASK_SYSTEM, msgs, kind="atlas", max_tokens=3000, timeout=120, area=AREA)
     used = {int(x) for x in re.findall(r"\[(\d{1,3})\]", text)}
     return {"answer": text, "cites": [cite(e) for e in entries if e["n"] in used]}

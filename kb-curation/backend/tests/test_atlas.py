@@ -219,3 +219,12 @@ def test_the_map_api_and_the_claude_code_hook(env, monkeypatch) -> None:
         assert c.delete(f"/api/personal/atlas/threads/{t.id}").status_code == 404
     finally:
         app.dependency_overrides.clear()
+
+
+def test_atlas_reads_with_its_own_model(monkeypatch) -> None:
+    from app import ai
+    monkeypatch.setattr(ai, "provider", lambda area=None: "anthropic")
+    monkeypatch.setattr(ai, "_routed", lambda area: None)
+    assert ai.model("atlas", "personal") == "claude-opus-5-5" and ai.model("personal", "personal") == "claude-sonnet-5-5"
+    monkeypatch.setattr(ai, "provider", lambda area=None: "openai")
+    assert ai.model("atlas", "personal") == ai.model("personal", "personal")          # no Claude: the Personal KB model
