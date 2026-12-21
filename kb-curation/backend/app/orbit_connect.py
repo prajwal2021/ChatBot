@@ -435,7 +435,7 @@ whether to keep it: folders you have not turned on in Orbit are not stored. On S
 folder's work was left off and hands that to Claude. It never blocks Claude: any problem is ignored.
 Config: ~/.config/orbit/config.json {"url": ..., "token": ...}
 """
-import json, os, sys, time, urllib.request
+import json, os, subprocess, sys, time, urllib.error, urllib.request
 
 HOME = os.path.expanduser("~/.config/orbit")
 STATE = os.path.join(HOME, "state.json")
@@ -443,11 +443,28 @@ THROTTLE = 20 * 60          # on Stop (after each reply), send at most every 20 
 
 
 def post(cfg, path, body, timeout=10):
-    req = urllib.request.Request(cfg["url"].rstrip("/") + path, data=json.dumps(body).encode(), method="POST",
+    url, data = cfg["url"].rstrip("/") + path, json.dumps(body).encode()
+    req = urllib.request.Request(url, data=data, method="POST",
                                  headers={"Content-Type": "application/json", "Authorization": "Bearer " + cfg["token"],
-                                          "User-Agent": "orbit-claude-code-hook/1"})
-    with urllib.request.urlopen(req, timeout=timeout) as r:
-        return json.loads(r.read() or b"{}")
+                                          "User-Agent": "orbit-claude-code-hook/2"})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            return json.loads(r.read() or b"{}")
+    except urllib.error.URLError as e:
+        if isinstance(e, urllib.error.HTTPError) or "CERTIFICATE" not in str(e).upper():
+            raise
+    # This Python does not know the authority that signed the server's certificate (common with python.org builds on
+    # a Mac). curl checks it against the system's own list, so the certificate is still verified. The key goes to curl
+    # in a file only this user can read, never on the command line.
+    conf = os.path.join(HOME, ".curl-%d" % os.getpid())
+    with os.fdopen(os.open(conf, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as f:
+        f.write('url = "%s"\nheader = "Content-Type: application/json"\nheader = "Authorization: Bearer %s"\n'
+                'user-agent = "orbit-claude-code-hook/2"\ndata-binary = "@-"\nsilent\nfail\nmax-time = %d\n' % (url, cfg["token"], timeout))
+    try:
+        out = subprocess.run(["curl", "-K", conf], input=data, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=timeout + 5, check=True).stdout
+    finally:
+        os.remove(conf)
+    return json.loads(out or b"{}")
 
 
 def condense(path):
