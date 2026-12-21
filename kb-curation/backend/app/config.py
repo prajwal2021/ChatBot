@@ -47,6 +47,9 @@ PERSONAL_MODEL = os.getenv("KB_PERSONAL_MODEL", "gpt-4.1")              # answer
 ANTHROPIC_PERSONAL_MODEL = os.getenv("KB_ANTHROPIC_PERSONAL_MODEL", "claude-sonnet-5-5").strip()
 # Atlas (app/atlas.py) reads whole conversations for decisions, tasks and links: Opus, for accuracy (chosen 2026-12-20)
 ANTHROPIC_ATLAS_MODEL = os.getenv("KB_ANTHROPIC_ATLAS_MODEL", "claude-opus-5-5").strip()
+# Atlas can run on another provider than the rest of KB Curation: KB_ATLAS_PROVIDER=openai reads with KB_ATLAS_OPENAI_MODEL
+ATLAS_PROVIDER = os.getenv("KB_ATLAS_PROVIDER", "").strip().lower()
+ATLAS_OPENAI_MODEL = os.getenv("KB_ATLAS_OPENAI_MODEL", "").strip() or PERSONAL_MODEL
 # Activity logs (app/activity_log.py): the admin accounts that may read them, by name or email, comma separated; and how
 # many days they are kept
 LOGS_VIEWERS = os.getenv("KB_LOGS_VIEWERS", "")

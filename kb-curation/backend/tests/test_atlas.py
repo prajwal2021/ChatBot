@@ -228,3 +228,15 @@ def test_atlas_reads_with_its_own_model(monkeypatch) -> None:
     assert ai.model("atlas", "personal") == "claude-opus-5-5" and ai.model("personal", "personal") == "claude-sonnet-5-5"
     monkeypatch.setattr(ai, "provider", lambda area=None: "openai")
     assert ai.model("atlas", "personal") == ai.model("personal", "personal")          # no Claude: the Personal KB model
+
+
+def test_atlas_can_run_on_openai_alone(monkeypatch) -> None:
+    from app import ai, ai_routing
+    monkeypatch.setattr(ai, "provider", lambda area=None: "anthropic")
+    monkeypatch.setattr(ai, "_routed", lambda area: None)
+    monkeypatch.setattr(ai, "ATLAS_PROVIDER", "openai")
+    monkeypatch.setattr(ai, "OPENAI_API_KEY", "sk-test")
+    assert ai_routing.provider_of(ai.model("atlas", "personal")) == "openai"          # Atlas on OpenAI
+    assert ai.model("personal", "personal") == "claude-sonnet-5-5"                     # the rest stays on Claude
+    monkeypatch.setattr(ai, "OPENAI_API_KEY", "")
+    assert ai.model("atlas", "personal") == "claude-opus-5-5"                          # no OpenAI key: back to Claude
