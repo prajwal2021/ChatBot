@@ -1,6 +1,6 @@
 "use client";
 import { ChevronDown, CornerDownLeft, FileText, FolderOpen, Lock, MessageSquare, MoreHorizontal, NotebookPen, PanelLeftClose, PanelLeftOpen,
-  Pencil, Plus, Search, Star, StarOff, Trash2, Users, X } from "lucide-react";
+  Pencil, Plus, Search, Star, StarOff, Trash2, Users, Waypoints, X } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -184,6 +184,7 @@ export function Rail({ me }: { me?: Me }) {
         <button onClick={() => { toggle(); setNewOpen(true); }} aria-label="New chat" title="New chat" className="mt-1 grid size-9 place-items-center rounded-full bg-brand text-white hover:bg-brand-dark"><Plus className="size-4" /></button>
         <button onClick={openSearch} aria-label="Search" title="Search (⌘K)" className="rounded-lg p-2 text-neutral-600 hover:bg-neutral-200/60 hover:text-ink"><Search className="size-4" /></button>
         <div className="w-full px-2">{nav("/personal", "Projects", FolderOpen, path === "/personal")}</div>
+        <div className="w-full px-2">{nav("/personal/atlas", "Atlas", Waypoints, path === "/personal/atlas")}</div>
         {me?.team_role && <div className="w-full px-2">{nav("/personal/team", "Team KB", Users, path === "/personal/team")}</div>}
       </aside>
     );
@@ -206,6 +207,7 @@ export function Rail({ me }: { me?: Me }) {
           <Search className="size-4" /> Search <kbd className="ml-auto rounded border border-line bg-white px-1.5 text-[10.5px] font-medium text-neutral-500">⌘K</kbd>
         </button>
         {nav("/personal", "Projects", FolderOpen, path === "/personal")}
+        {nav("/personal/atlas", "Atlas", Waypoints, path === "/personal/atlas")}
         {me?.team_role && nav("/personal/team", "Team KB", Users, path === "/personal/team")}
       </div>
       <div className="scroll-thin mt-3 min-h-0 flex-1 overflow-y-auto px-3 pb-4">
@@ -265,6 +267,7 @@ export function CommandPalette({ me }: { me?: Me }) {
       return [
         ...recent.slice(0, 6).map((c) => ({ key: `c${c.id}`, group: "Recent chats", label: c.title, sub: c.team ? "Team KB" : c.project?.name, icon: MessageSquare, href: chatHref(c) })),
         { key: "go-projects", group: "Go to", label: "All projects", icon: FolderOpen, href: "/personal" },
+        { key: "go-atlas", group: "Go to", label: "Atlas: your map of everything done in Claude", icon: Waypoints, href: "/personal/atlas" },
         ...(me?.team_role ? [{ key: "go-team", group: "Go to", label: "Team KB", icon: Users, href: "/personal/team" }] : []),
         { key: "new-project", group: "Go to", label: "New project", icon: Plus, href: "/personal?create=1" },
       ];

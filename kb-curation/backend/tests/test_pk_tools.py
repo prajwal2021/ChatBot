@@ -47,7 +47,7 @@ def test_continue_a_personal_kb_chat_in_claude(env, monkeypatch) -> None:
         init = rpc("initialize", {"protocolVersion": "2025-06-18"})["result"]
         assert "pk_open_chat" in init["instructions"] and "orbit_my_work" not in init["instructions"]
         names = [t["name"] for t in rpc("tools/list")["result"]["tools"]]
-        assert names and all(n.startswith("pk_") for n in names)                          # a KB owner: Personal KB only, no Orbit
+        assert names and all(n.startswith(("pk_", "atlas_")) for n in names)              # a KB owner: Personal KB and its Atlas, no Orbit
         assert "error" in rpc("tools/call", {"name": "orbit_my_work", "arguments": {}})        # and Orbit's tools refuse
 
         assert "Handbook (id" in call("pk_projects", {})["content"][0]["text"]

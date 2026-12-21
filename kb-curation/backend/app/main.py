@@ -16,7 +16,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.orm import Session
 
-from . import activity_log, pk_studio, ai, assistant, categorize, cb_api, chat_test, support, chatbot_kb, docgen, gdocs, pipeline, publish, review, scope, servicenow, sn_api, personal, team, orbit_api, orbit_connect, work_api, signal_api, gate, signal_loop, notices, everything, voice, web_agent
+from . import activity_log, atlas, atlas_api, pk_studio, ai, assistant, categorize, cb_api, chat_test, support, chatbot_kb, docgen, gdocs, pipeline, publish, review, scope, servicenow, sn_api, personal, team, orbit_api, orbit_connect, work_api, signal_api, gate, signal_loop, notices, everything, voice, web_agent
 from .config import DATA_DIR, EXTRA_ORIGINS, WEB_ORIGIN
 from .crawler import canon
 from .db import Base, SessionLocal, engine, get_db
@@ -135,6 +135,7 @@ async def lifespan(_: FastAPI):
     servicenow.start_background()
     chatbot_kb.start_background()   # watches the chatbot's Word document, when a link is configured
     personal.start_background()     # indexes Personal KB sources, and picks up any a restart interrupted
+    atlas.start_background()        # Atlas: reads conversations a restart interrupted, and sessions that went quiet
     voice.start_background()        # sends new versions to ElevenLabs agents that asked for each one, when a key is set
     signal_api.start_background()   # pulls AgentScope's gaps every hour, when it is set up
     gate.recover()                  # release checks cut off by a restart are marked failed
@@ -167,6 +168,7 @@ app.include_router(personal.router)  # Personal KB: each person's own files, not
 app.include_router(assistant.router) # the Personal KB and Team KB chat: an assistant with tools, streamed
 app.include_router(team.router)      # Team KB: the dev team asks about each other's Personal KB projects
 app.include_router(pk_studio.router) # Personal KB: Studio documents, chat exports, read-only share links
+app.include_router(atlas_api.router) # Personal KB: Atlas, the map and memory of everything done in Claude
 app.include_router(work_api.router)         # Worklog: projects, issues, sprints, board (planning/worklog.md)
 app.include_router(orbit_api.router)        # Orbit: everyone's work in one map, fed by Claude (planning/orbit.md)
 app.include_router(orbit_connect.api)       # Orbit: tokens, Claude Code sync, sign-in approval

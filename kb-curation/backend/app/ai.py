@@ -20,7 +20,7 @@ import httpx
 from . import ai_routing
 from .ai_usage import record as record_usage
 
-from .config import (AI_PROVIDER, ANTHROPIC_API_KEY, ANTHROPIC_EFFORT, ANTHROPIC_MODEL, ANTHROPIC_PERSONAL_MODEL, ANTHROPIC_SMALL_MODEL,
+from .config import (AI_PROVIDER, ANTHROPIC_API_KEY, ANTHROPIC_ATLAS_MODEL, ANTHROPIC_EFFORT, ANTHROPIC_MODEL, ANTHROPIC_PERSONAL_MODEL, ANTHROPIC_SMALL_MODEL,
                      CATEGORIZE_MODEL, OPENAI_API_KEY,
                      PERSONAL_MODEL, SN_MODEL)
 
@@ -79,11 +79,14 @@ def model(kind: str = "main", area: str | None = None) -> str:
     """The model that does this kind of job with the provider in use (the console's choice first)."""
     area = area if area is not None else _caller()[0]
     routed = _routed(area)
+    if kind == "atlas" and (routed["provider"] if routed else provider(area)) == "anthropic" and ANTHROPIC_ATLAS_MODEL:
+        return ANTHROPIC_ATLAS_MODEL                       # Atlas has its own model, whatever Personal KB's chats use
     if routed:
         return routed["small"] if kind == "small" else routed["main"]
     if provider(area) == "anthropic":
-        return {"small": ANTHROPIC_SMALL_MODEL, "personal": ANTHROPIC_PERSONAL_MODEL or ANTHROPIC_MODEL}.get(kind, ANTHROPIC_MODEL)
-    return {"small": CATEGORIZE_MODEL, "personal": PERSONAL_MODEL}.get(kind, SN_MODEL)
+        return {"small": ANTHROPIC_SMALL_MODEL, "personal": ANTHROPIC_PERSONAL_MODEL or ANTHROPIC_MODEL,
+                "atlas": ANTHROPIC_PERSONAL_MODEL or ANTHROPIC_MODEL}.get(kind, ANTHROPIC_MODEL)
+    return {"small": CATEGORIZE_MODEL, "personal": PERSONAL_MODEL, "atlas": PERSONAL_MODEL}.get(kind, SN_MODEL)
 
 
 def off_message() -> str:

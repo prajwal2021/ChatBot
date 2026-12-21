@@ -26,7 +26,7 @@ from sqlalchemy.orm import Session
 
 import time
 
-from . import activity_log, ai, orbit_ai, pk_tools, work_core as core, work_tools as tools
+from . import activity_log, ai, atlas_tools, orbit_ai, pk_tools, work_core as core, work_tools as tools
 from .config import PUBLIC_API_BASE, PUBLIC_WEB_BASE, WEB_ORIGIN
 from .db import get_db
 from .models import User, now
@@ -101,11 +101,11 @@ INSTRUCTIONS = ORBIT_HELP + " " + PK_HELP                  # kept for anything t
 
 def _tools_for(user: User) -> list:
     """The tools this person may use: Orbit's with Orbit access, Personal KB's with Personal KB."""
-    return [*(tools.TOOLS if can_work(user) else []), *(pk_tools.TOOLS if pk_tools.can_use(user) else [])]
+    return [*(tools.TOOLS if can_work(user) else []), *((pk_tools.TOOLS + atlas_tools.TOOLS) if pk_tools.can_use(user) else [])]
 
 
 def _help_for(user: User) -> str:
-    return " ".join(h for h, on in ((ORBIT_HELP, can_work(user)), (PK_HELP, pk_tools.can_use(user))) if on)
+    return " ".join(h for h, on in ((ORBIT_HELP, can_work(user)), (PK_HELP, pk_tools.can_use(user)), (atlas_tools.HELP, pk_tools.can_use(user))) if on)
 
 
 def _rpc_error(id_, code: int, msg: str) -> dict:
@@ -129,7 +129,7 @@ def _handle(db: Session, user: User, via: str, msg: dict) -> dict | None:
         return {"jsonrpc": "2.0", "id": id_, "result": {}}
     if method == "tools/list":
         return {"jsonrpc": "2.0", "id": id_, "result": {"tools": [
-            t.schema() | {"title": t.name.replace("orbit_", "").replace("pk_", "Personal KB: ").replace("_", " ").capitalize(),
+            t.schema() | {"title": t.name.replace("orbit_", "").replace("pk_", "Personal KB: ").replace("atlas_", "Atlas: ").replace("_", " ").capitalize(),
                           "annotations": {"readOnlyHint": not t.writes, "destructiveHint": False, "openWorldHint": False}} for t in _tools_for(user)]}}
     if method == "tools/call":
         name, args = params.get("name"), params.get("arguments") or {}
@@ -364,6 +364,9 @@ def hook(b: HookIn, user: User = Depends(token_user), db: Session = Depends(get_
     path = b.cwd.strip()[:1000]
     if not path or not b.session_id:
         raise HTTPException(400, "cwd and session_id are needed")
+    kept = False
+    if pk_tools.can_use(user):                                 # Atlas keeps it when the person turned that on (its own switch)
+        kept = atlas_tools.capture_code(db, user, b.session_id, path, b.transcript, b.title, _ts(b.started_at), b.event)
     f = core.folder_for(db, user, path)
     s = db.scalar(select(OrbitSession).where(OrbitSession.user_id == user.id, OrbitSession.origin == "claude_code",
                                              OrbitSession.external_id == b.session_id[:200]))
@@ -371,7 +374,7 @@ def hook(b: HookIn, user: User = Depends(token_user), db: Session = Depends(get_
         f.sessions += 1
     if not f.sync:
         db.commit()
-        return {"synced": False, "message": f"{path} isn't synced to Orbit. Turn it on in Orbit → Connect Claude."}
+        return {"synced": False, "atlas": kept, "message": f"{path} isn't synced to Orbit. Turn it on in Orbit → Connect Claude."}
     text = b.transcript[-400_000:]
     if s is None:
         s = OrbitSession(user_id=user.id, origin="claude_code", external_id=b.session_id[:200], folder=path, title=b.title[:300],
@@ -386,21 +389,23 @@ def hook(b: HookIn, user: User = Depends(token_user), db: Session = Depends(get_
     fresh = len(s.text) - s.read_upto
     if ai.enabled() and (fresh >= 2000 or (b.event in ("SessionEnd", "PreCompact") and fresh >= 200)):
         orbit_ai.queue_session(s.id)
-    return {"synced": True, "session": s.id}
+    return {"synced": True, "atlas": kept, "session": s.id}
 
 
 @api.post("/hook/claude-code/start")
 def hook_start(b: StartIn, user: User = Depends(token_user), db: Session = Depends(get_db)):
     """A session is starting in this folder: hand Claude where its project was left off and what is open."""
+    remembered = atlas_tools.start_context(db, user, b.cwd.strip()) if pk_tools.can_use(user) else ""
     f = db.scalar(select(OrbitFolder).where(OrbitFolder.user_id == user.id, OrbitFolder.path == b.cwd.strip()))
     if not f or not f.sync or not f.project_id:
-        return {"context": ""}
+        return {"context": remembered}
     try:
         md = core.memory(db, user, f.project_id)
     except HTTPException:
-        return {"context": ""}
+        return {"context": remembered}
     return {"context": "Context from Orbit / Worklog (this folder's project; keep it in mind. If the Orbit connector is available, "
-                       "update issues with orbit_update_issue and log progress with orbit_log_work):\n\n" + md}
+                       "update issues with orbit_update_issue and log progress with orbit_log_work):\n\n" + md
+                       + ("\n\n" + remembered if remembered else "")}
 
 
 def _ts(v):
@@ -470,7 +475,7 @@ def condense(path):
                     if e["type"] == "user" and (t.startswith("<command-") or t.startswith("<local-command") or t.startswith("<system-reminder")):
                         continue
                     who = "Person" if e["type"] == "user" else "Claude"
-                    out.append(f"{who}: {t[:6000]}")
+                    out.append(f"{who}: {t[:30000]}")
                     if who == "Person" and not title:
                         title = t.splitlines()[0][:120]
                 elif b.get("type") == "tool_use":
