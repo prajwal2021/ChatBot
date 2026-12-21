@@ -20,7 +20,7 @@ import httpx
 from . import ai_routing
 from .ai_usage import record as record_usage
 
-from .config import (AI_PROVIDER, ANTHROPIC_API_KEY, ANTHROPIC_ATLAS_MODEL, ANTHROPIC_EFFORT, ANTHROPIC_MODEL, ANTHROPIC_PERSONAL_MODEL, ANTHROPIC_SMALL_MODEL,
+from .config import (AI_PROVIDER, ANTHROPIC_API_KEY, ANTHROPIC_ATLAS_MODEL, ATLAS_OPENAI_MODEL, ATLAS_PROVIDER, ANTHROPIC_EFFORT, ANTHROPIC_MODEL, ANTHROPIC_PERSONAL_MODEL, ANTHROPIC_SMALL_MODEL,
                      CATEGORIZE_MODEL, OPENAI_API_KEY,
                      PERSONAL_MODEL, SN_MODEL)
 
@@ -78,6 +78,10 @@ def enabled() -> bool:
 def model(kind: str = "main", area: str | None = None) -> str:
     """The model that does this kind of job with the provider in use (the console's choice first)."""
     area = area if area is not None else _caller()[0]
+    if kind == "atlas" and ATLAS_PROVIDER == "openai" and OPENAI_API_KEY:
+        return ATLAS_OPENAI_MODEL                          # Atlas was put on OpenAI by itself (KB_ATLAS_PROVIDER)
+    if kind == "atlas" and ATLAS_PROVIDER == "anthropic" and ANTHROPIC_API_KEY and ANTHROPIC_ATLAS_MODEL:
+        return ANTHROPIC_ATLAS_MODEL
     routed = _routed(area)
     if kind == "atlas" and (routed["provider"] if routed else provider(area)) == "anthropic" and ANTHROPIC_ATLAS_MODEL:
         return ANTHROPIC_ATLAS_MODEL                       # Atlas has its own model, whatever Personal KB's chats use
