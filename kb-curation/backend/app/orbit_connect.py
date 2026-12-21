@@ -421,6 +421,12 @@ def hook_script():
     return HOOK_SCRIPT
 
 
+@api.get("/bridge/script", response_class=PlainTextResponse)
+def bridge_script():
+    """The local connector Claude runs on the person's computer: it passes each message to /mcp with their key."""
+    return BRIDGE_SCRIPT
+
+
 @api.get("/hook/install.sh", response_class=PlainTextResponse)
 def install_script():
     return INSTALL.replace("__API__", api_base())
@@ -540,8 +546,89 @@ if __name__ == "__main__":
     main()
 '''
 
+BRIDGE_SCRIPT = r'''#!/usr/bin/env python3
+"""Orbit / Atlas connector bridge for Claude (installed by Connect Claude).
+
+Claude starts this as a local connector and talks to it over stdin/stdout. Each message is passed to the KB Curation
+server with your key and the answer is passed back. It exists because Claude's own network code may not trust the
+authority that signed the server's certificate; here the certificate is checked by Python, and when Python does not
+know the authority either, by curl against the system's own list. Checking is never turned off.
+Config: ~/.config/orbit/config.json {"url": ..., "token": ...}
+"""
+import json, os, subprocess, sys, urllib.error, urllib.request
+
+HOME = os.path.expanduser("~/.config/orbit")
+AGENT = "orbit-bridge/1 (claude-code)"
+use_curl = False
+
+
+def send(cfg, data, timeout=120):
+    """POST one JSON-RPC message (bytes) to the server's /mcp. Returns the answer's bytes (empty for a notification)."""
+    global use_curl
+    url = cfg["url"].rstrip("/") + "/mcp"
+    if not use_curl:
+        req = urllib.request.Request(url, data=data, method="POST", headers={
+            "Content-Type": "application/json", "Accept": "application/json", "Authorization": "Bearer " + cfg["token"], "User-Agent": AGENT})
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as r:
+                return r.read()
+        except urllib.error.HTTPError as e:
+            raise RuntimeError("the server answered %d%s" % (e.code, ": the key was refused; create a new one in Connect Claude" if e.code in (401, 403) else ""))
+        except urllib.error.URLError as e:
+            if "CERTIFICATE" not in str(e).upper():
+                raise RuntimeError("the server could not be reached (%s). Are you on the network or VPN it needs?" % e.reason)
+            use_curl = True                                # this Python does not know the certificate's authority: curl does
+    conf = os.path.join(HOME, ".curl-bridge-%d" % os.getpid())
+    with os.fdopen(os.open(conf, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as f:      # the key never goes on a command line
+        f.write('url = "%s"\nheader = "Content-Type: application/json"\nheader = "Accept: application/json"\n'
+                'header = "Authorization: Bearer %s"\nuser-agent = "%s"\ndata-binary = "@-"\nsilent\nshow-error\nfail\nmax-time = %d\n'
+                % (url, cfg["token"], AGENT, timeout))
+    try:
+        p = subprocess.run(["curl", "-K", conf], input=data, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=timeout + 10)
+    finally:
+        os.remove(conf)
+    if p.returncode:
+        err = p.stderr.decode(errors="replace").strip()
+        raise RuntimeError(("the key was refused; create a new one in Connect Claude" if " 401" in err or " 403" in err else
+                            "the server could not be reached (%s). Are you on the network or VPN it needs?" % (err or "curl failed")))
+    return p.stdout
+
+
+def main():
+    try:
+        with open(os.path.join(HOME, "config.json")) as f:
+            cfg = json.load(f)
+    except (OSError, ValueError):
+        cfg = None
+    for line in sys.stdin:
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            msg = json.loads(line)
+        except ValueError:
+            continue
+        ids = [m.get("id") for m in (msg if isinstance(msg, list) else [msg]) if isinstance(m, dict) and m.get("id") is not None]
+        try:
+            if cfg is None:
+                raise RuntimeError("no key is set up on this computer: run the install command from Connect Claude")
+            out = send(cfg, line.encode()).strip()
+            if out:
+                json.loads(out)                            # only ever hand Claude JSON
+                sys.stdout.write(out.decode() + "\n")
+                sys.stdout.flush()
+        except Exception as e:                             # tell Claude what went wrong, for each message waiting on an answer
+            for i in ids:
+                sys.stdout.write(json.dumps({"jsonrpc": "2.0", "id": i, "error": {"code": -32000, "message": "KB Curation connector: %s" % e}}) + "\n")
+            sys.stdout.flush()
+
+
+if __name__ == "__main__":
+    main()
+'''
+
 INSTALL = r'''#!/usr/bin/env bash
-# Orbit for Claude Code: installs the sync hook and the Orbit connector for this user.
+# Orbit and Atlas for Claude Code: installs the sync hook and the connector (a local bridge) for this user.
 # Usage: ORBIT_TOKEN=orb_... bash install.sh
 set -euo pipefail
 API="__API__"
@@ -551,6 +638,8 @@ mkdir -p "$DIR" && chmod 700 "$DIR"
 umask 077
 printf '{"url": "%s", "token": "%s"}\n' "$API" "$ORBIT_TOKEN" > "$DIR/config.json"
 curl -fsSL "$API/api/orbit/hook/script" -o "$DIR/orbit_hook.py"
+curl -fsSL "$API/api/orbit/bridge/script" -o "$DIR/orbit_bridge.py"
+chmod 600 "$DIR/orbit_hook.py" "$DIR/orbit_bridge.py"
 python3 - "$DIR/orbit_hook.py" <<'PY'
 import json, os, shutil, sys, time
 hook = sys.argv[1]
@@ -571,9 +660,11 @@ with open(path, "w") as f:
     json.dump(cfg, f, indent=2)
 print("Claude Code hooks added to", path)
 PY
+# The connector runs on this computer (a small bridge that passes Claude's requests to the server with the key in
+# config.json), so it works where Claude's own network code does not accept the server's certificate.
 if command -v claude >/dev/null 2>&1; then
   claude mcp remove --scope user orbit >/dev/null 2>&1 || true
-  claude mcp add --scope user --transport http orbit "$API/mcp" --header "Authorization: Bearer $ORBIT_TOKEN" && echo "Orbit connector added to Claude Code"
+  claude mcp add --scope user orbit -- "$(command -v python3)" "$DIR/orbit_bridge.py" && echo "Connector added to Claude Code (start a new session to use it)"
 fi
 echo "Done. Turn on the folders you want synced in Orbit → Connect Claude (they appear after your next Claude Code session)."
 '''

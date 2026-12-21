@@ -240,3 +240,12 @@ def test_atlas_can_run_on_openai_alone(monkeypatch) -> None:
     assert ai.model("personal", "personal") == "claude-sonnet-5-5"                     # the rest stays on Claude
     monkeypatch.setattr(ai, "OPENAI_API_KEY", "")
     assert ai.model("atlas", "personal") == "claude-opus-5-5"                          # no OpenAI key: back to Claude
+
+
+def test_the_install_sets_up_a_local_bridge() -> None:
+    from app.orbit_connect import BRIDGE_SCRIPT, HOOK_SCRIPT, INSTALL
+    compile(BRIDGE_SCRIPT, "bridge", "exec")
+    compile(HOOK_SCRIPT, "hook", "exec")
+    assert "orbit_bridge.py" in INSTALL and "--transport http" not in INSTALL       # the connector runs on the person's computer
+    assert "ORBIT_TOKEN\" bash" not in INSTALL and "--header" not in INSTALL          # and the key is not put in Claude's config
+    assert "verify=False" not in BRIDGE_SCRIPT and "--insecure" not in BRIDGE_SCRIPT and " -k" not in BRIDGE_SCRIPT   # checking is never off
