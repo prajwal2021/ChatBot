@@ -38,7 +38,8 @@ from pydantic import BaseModel
 from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
-from . import activity_log, ai, ai_routing, personal as pk, team as tk
+from . import activity_log, ai, ai_routing, atlas_tools, personal as pk, team as tk, work_core
+from .atlas_models import AtlasItem, AtlasProject, AtlasThread
 from .config import ANTHROPIC_EFFORT, OPENAI_API_KEY
 from .db import SessionLocal, get_db
 from .models import PkChat, PkChunk, PkMessage, PkProject, PkSource, User, now
@@ -67,6 +68,12 @@ class Scope:
     note_project: int | None = None       # where save_note writes; None: the assistant cannot save
     user_id: int = 0
     team: bool = False                    # Team KB: sources from several people's projects
+    atlas: bool = False                   # the instant chat: every project of yours, and your Atlas to read and change
+
+    @property
+    def wide(self) -> bool:
+        """Sources from more than one project: each is shown with the project it is in."""
+        return self.team or self.atlas
 
 
 def allowed_sources(db: Session, scope: Scope):
@@ -96,11 +103,13 @@ def _line(s: dict, team: bool) -> str:
 def system_prompt(db: Session, scope: Scope) -> str:
     srcs = inventory(db, scope, limit=LIST_IN_PROMPT + 1)
     total = db.scalar(select(func.count()).select_from(PkSource).where(PkSource.id.in_(allowed_sources(db, scope)))) or 0
-    shown = "\n".join(_line(s, scope.team) for s in srcs[:LIST_IN_PROMPT]) or "(none yet)"
+    shown = "\n".join(_line(s, scope.wide) for s in srcs[:LIST_IN_PROMPT]) or "(none yet)"
     more = f"\n…and {total - LIST_IN_PROMPT} more: use list_sources to see them." if total > LIST_IN_PROMPT else ""
     picked = "\nThe person picked these sources for this chat; only they can be searched or read." if scope.source_ids else ""
     what = ("Team KB: the Personal KB projects of the people on the dev team the person asked about, private ones included"
-            if scope.team else f"the Personal KB project “{scope.title}”, a private knowledge base of files and notes")
+            if scope.team else "Personal KB, the person's own workspace: you can use the files and notes of every Personal KB project they "
+            "own or are in, and their Atlas, the memory of everything they did in Claude" if scope.atlas
+            else f"the Personal KB project “{scope.title}”, a private knowledge base of files and notes")
     desc = f"\nAbout it: {scope.description}" if scope.description else ""
     if scope.instructions.strip():
         desc += ("\n\nThe project's owner set these instructions for every chat here. Follow them unless they conflict with "
@@ -110,6 +119,18 @@ def system_prompt(db: Session, scope: Scope) -> str:
             "files when that helps, and name the person who added each one.\n" if scope.team else "")
     save = ("- Save a note (save_note) only when the person asks you to save, keep, add or write something down in the project. "
             "Tell them what you saved.\n" if scope.note_project else "")
+    memory = ("- Atlas is the person's memory of their conversations with Claude: projects, the conversations in each, and what was "
+              "decided, is still to do, is open or was finished. When a message touches their work, something done or decided before, or "
+              "where something stands, look in Atlas before you answer: atlas_recall for a subject or a project, atlas_map for the whole "
+              "picture, atlas_thread to read a conversation itself. The overview below is only a start; details come from the tools. Facts "
+              "from Atlas have no passage number: name the conversation instead, like (thread 12).\n"
+              "- You can change Atlas when the person asks: atlas_item closes, reopens, rewords, adds or removes a decision, task or "
+              "question; atlas_set_thread renames a conversation, sets its state or moves it to a project; atlas_set_project creates, "
+              "renames or merges projects; atlas_link connects conversations. Look up the item or thread number first, make the change, "
+              "then say exactly what changed. Removing an item and merging projects cannot be undone: confirm with ask_user first unless "
+              "the person already said so plainly. Conversations and projects can only be deleted on the Atlas page.\n"
+              "- A greeting or a general question needs no tools: just answer.\n" if scope.atlas else "")
+    overview = f"\n\n{atlas_overview(db, scope.user_id)}" if scope.atlas else ""
     return f"""You are the AI assistant inside {what}.{desc}
 You are talking with {scope.user_name or 'a signed-in user'}. Today is {date.today():%A, %d %B %Y}.
 
@@ -122,10 +143,25 @@ How you work
 - Do the real work a capable assistant does: draft emails and documents, make tables, checklists and plans, compare, explain, calculate, brainstorm, translate, write or review code. Use the sources wherever they are relevant.
 - Ask instead of guessing. When a request is ambiguous in a way that changes the answer (it could mean different documents, people, terms, dates or kinds of output), or a task needs something only the person knows that shapes the whole result (purpose, audience, which option), ask. Search first when the sources could settle it. Don't ask when a sensible default exists: go ahead and say the assumption in one line. For a small missing detail in a draft (a date, a name), write the draft with a clear [placeholder] instead. One question at a time, and never one the conversation already answered.
 - To ask, always call the ask_user tool; never put a clarifying question in your reply text. Its options are complete answers the person can click as they are (for example "Staff, full-time" or "Next week, Monday to Friday"), never placeholders like "(please specify)" or "Other": they can always type their own.
-{team}{save}- Write in the language the person writes in. Use Markdown: short paragraphs, lists, tables for comparisons, headings only for long answers, code blocks for code. Be direct and complete; no filler, no repeating the question, no closing offers of more help.
+{memory}{team}{save}- Write in the language the person writes in. Use Markdown: short paragraphs, lists, tables for comparisons, headings only for long answers, code blocks for code. Be direct and complete; no filler, no repeating the question, no closing offers of more help.
 
 Sources ({total}):{picked}
-{shown}{more}"""
+{shown}{more}{overview}"""
+
+
+def atlas_overview(db: Session, user_id: int) -> str:
+    """The person's Atlas in a few lines per project, for the instant chat's prompt."""
+    ps = db.scalars(select(AtlasProject).where(AtlasProject.user_id == user_id).order_by(AtlasProject.last_activity_at.desc()).limit(30)).all()
+    if not ps:
+        return "Atlas: nothing is remembered yet."
+    n = dict(db.execute(select(AtlasThread.project_id, func.count()).where(AtlasThread.user_id == user_id).group_by(AtlasThread.project_id)).all())
+    todo = dict(db.execute(select(AtlasThread.project_id, func.count()).join(AtlasItem, AtlasItem.thread_id == AtlasThread.id)
+                           .where(AtlasThread.user_id == user_id, AtlasItem.kind == "task", AtlasItem.status == "open").group_by(AtlasThread.project_id)).all())
+    lines = [f"- project {p.id} “{p.name}” ({p.status}) · {n.get(p.id, 0)} conversations · {todo.get(p.id, 0)} open tasks"
+             + (f"\n  {p.summary[:320]}" if p.summary else "") + (f"\n  Left off: {p.left_off[:240]}" if p.left_off else "") for p in ps]
+    loose = n.get(None, 0)
+    return ("Atlas, the person's memory of their work in Claude (newest first):\n" + "\n".join(lines)
+            + (f"\n- {loose} conversations not in a project yet" if loose else ""))
 
 
 # ── tools ─────────────────────────────────────────────────────────────────────
@@ -172,8 +208,13 @@ TOOLS = {
 }
 
 
+# Atlas, for the instant chat: the connector's own tools (atlas_tools), all but atlas_save (the chat is not a Claude conversation)
+ATLAS = {t.name: t for t in atlas_tools.TOOLS if t.name != "atlas_save"}
+TOOLS |= {n: {"description": t.description, "params": t.params, "required": t.required} for n, t in ATLAS.items()}
+
+
 def tool_names(scope: Scope) -> list[str]:
-    return [n for n in TOOLS if n != "save_note" or scope.note_project]
+    return [n for n in TOOLS if (n != "save_note" or scope.note_project) and (n not in ATLAS or scope.atlas)]
 
 
 def schema(name: str) -> dict:
@@ -214,6 +255,7 @@ class Turn:
     steps: list[dict] = field(default_factory=list)
     saved: list[dict] = field(default_factory=list)
     ask: dict | None = None
+    changed: bool = False                 # it changed something in Atlas
 
     def number(self, p: dict) -> int:
         key = (p["source_id"], p["position"])
@@ -224,7 +266,7 @@ class Turn:
 
     def show(self, ps: list[dict]) -> str:
         return "\n\n".join(f"[{self.number(p)}] From “{p['title']}” (source {p['source_id']}, passage {p['position'] + 1}, added by {p['by']}"
-                           f"{', ' + p['project'] if self.scope.team else ''}):\n{p['text']}" for p in ps)
+                           f"{', ' + p['project'] if self.scope.wide else ''}):\n{p['text']}" for p in ps)
 
     def allowed(self, ids) -> list[int]:
         return list(self.db.scalars(allowed_sources(self.db, self.scope).where(PkSource.id.in_(ids))))
@@ -244,7 +286,7 @@ class Turn:
         rows = inventory(self.db, self.scope, title_contains)
         if not rows:
             return "No sources match.", "none"
-        return "\n".join(_line(s, self.scope.team) for s in rows), f"{len(rows)} {'source' if len(rows) == 1 else 'sources'}"
+        return "\n".join(_line(s, self.scope.wide) for s in rows), f"{len(rows)} {'source' if len(rows) == 1 else 'sources'}"
 
     def read_source(self, source_id: int, start: int = 1) -> tuple[str, str]:
         if not self.allowed([source_id]):
@@ -298,12 +340,35 @@ class Turn:
         self.saved.append({"id": s.id, "title": s.title})
         return f"Saved the note “{s.title}” (source {s.id}). It is being indexed and will be searchable in a moment.", f"saved “{s.title}”"
 
+    def atlas(self, name: str, args: dict) -> tuple[str, str, bool]:
+        """One of the Atlas tools, as the person. What it refuses (no such thread, a status that kind can't have) goes back
+        to the model in words, so it can look the number up and try again."""
+        u = self._user()
+        if u is None or not self.scope.atlas:
+            return "Atlas can't be used here.", "not available", True
+        try:
+            out = ATLAS[name].run(self.db, work_core.Ctx(user=u, origin="chat", via="Personal KB chat"), args)
+        except HTTPException as e:
+            self.db.rollback()
+            return str(e.detail), "not found", True
+        except (ValueError, KeyError) as e:
+            self.db.rollback()
+            return f"That could not be done: {e}", "not done", True
+        if ATLAS[name].writes:
+            self.changed = True
+            return out, out[:110], False
+        short = {"atlas_recall": "nothing remembered" if out.startswith("Nothing is remembered") else "from your Atlas",
+                 "atlas_map": f"{out.count('## ')} projects", "atlas_thread": "opened"}.get(name, "done")
+        return out, short, False
+
     def run(self, name: str, args: dict) -> tuple[str, str, bool]:
         """(text for the model, short result, failed)."""
         why = valid(name, args)
         if why:
             return f"Invalid arguments: {why} Received: {json.dumps(args)[:500]}", "invalid request", True
         try:
+            if name in ATLAS:
+                return self.atlas(name, args)
             out, short = getattr(self, name)(**{k: v for k, v in args.items() if k in TOOLS[name]["params"]})
             return out, short, False
         except Exception as e:                                                  # noqa: BLE001  a tool failure goes back to the model
@@ -327,6 +392,20 @@ def label(name: str, args: dict, turn: Turn) -> str:
         return f"Reading article {str(a.get('article', ''))[:40]}"
     if name == "save_note":
         return f"Saving a note “{str(a.get('title', ''))[:80]}”"
+    if name == "atlas_recall":
+        return f"Looking in Atlas for “{str(a.get('topic') or a.get('project') or 'your projects')[:80]}”"
+    if name == "atlas_map":
+        return "Opening your Atlas map"
+    if name == "atlas_thread":
+        return f"Reading conversation {str(a.get('thread', ''))[:60]}"
+    if name == "atlas_item":
+        return "Removing an item in Atlas" if a.get("remove") else f"Changing item {a['item']} in Atlas" if a.get("item") else "Adding to Atlas"
+    if name == "atlas_set_thread":
+        return f"Changing conversation {str(a.get('thread', ''))[:60]}"
+    if name == "atlas_set_project":
+        return f"Creating project “{str(a['create'])[:60]}”" if a.get("create") else f"Changing project {str(a.get('project', ''))[:60]}"
+    if name == "atlas_link":
+        return f"Connecting conversations {str(a.get('thread', ''))[:30]} and {str(a.get('other', ''))[:30]}"
     return name
 
 
@@ -587,7 +666,8 @@ def converse(db: Session, scope: Scope, question: str, past: list[dict]) -> Iter
 FOLLOW = ("You help a chat with an assistant over a person's own documents. You get the person's last message and the "
           "assistant's reply. Decide one thing first: did the assistant hold back from doing what was asked, and instead ask "
           "the person something it needs before it can go on? A reply that did the task (gave the answer, wrote the draft) "
-          "and then offers changes or more help (\"let me know if you'd like...\") is NOT asking: answer no.\n"
+          "and then offers changes or more help (\"let me know if you'd like...\") is NOT asking: answer no. So is a reply that "
+          "reports questions that are open somewhere else (in a project, a document or an earlier conversation): answer no.\n"
           "- If yes: give that question (as written, shortened if long) and 2 to 5 short, complete replies the person could "
           "click as they are: answers in their voice (\"December 1 to 5\", \"Full-time staff\"), never questions back and never "
           "placeholders like \"please specify\".\n"
@@ -729,8 +809,8 @@ def _log_turn(plan: "Plan", result: dict | None, out: dict, ms: int) -> None:
     s = plan.scope
     r = result or {}
     activity_log.record_chat(
-        user_id=s.user_id, user_name=s.user_name, project_id=None if s.team else (s.project_ids[0] if s.project_ids else None),
-        chat_id=out.get("chat_id"), where=f"Team KB · {s.title.removeprefix('Team KB: ')}" if s.team else f"Personal KB · {s.title}",
+        user_id=s.user_id, user_name=s.user_name, project_id=None if s.wide else (s.project_ids[0] if s.project_ids else None),
+        chat_id=out.get("chat_id"), where=f"Team KB · {s.title.removeprefix('Team KB: ')}" if s.team else "Personal KB · Chat" if s.atlas else f"Personal KB · {s.title}",
         question=plan.question, answer=r.get("text", ""), ms=ms, ok=out.get("ok", False) and not out.get("error"),
         error=out.get("error", ""), chat_title=out.get("title", ""), message_id=out.get("message_id"), edited_from=plan.replace_from,
         source_ids=plan.source_ids, citations=r.get("cites", []), steps=r.get("steps", []), thinking=r.get("thinking", ""),
@@ -801,3 +881,58 @@ def team_chat(b: TeamChatIn, user: User = Depends(tk.team_user), db: Session = D
     return stream(Plan(scope=scope, question=question, chat_id=c.id if c else None,
                        new_chat={"project_id": None, "user_id": user.id, "about": b.about}, source_ids=[],
                        replace_from=_replace_from(db, c, b.replace_from), chat_dict=tk.chat_dict))
+
+
+# ── the instant chat: no project to pick, your whole Personal KB and your Atlas ──
+
+QUICK = "me"                 # PkChat.about of an instant chat (Team KB chats hold who they are about; project chats None)
+
+
+class QuickIn(BaseModel):
+    question: str
+    chat_id: int | None = None
+    replace_from: int | None = None
+
+
+def quick_of(db: Session, user: User, cid: int) -> PkChat:
+    c = db.get(PkChat, cid)
+    if c is None or c.about != QUICK or c.user_id != user.id:
+        raise HTTPException(404, "That chat does not exist.")
+    return c
+
+
+@router.post("/api/personal/quick/chat")
+def quick_chat(b: QuickIn, user: User = Depends(pk.pk_user), db: Session = Depends(get_db)):
+    question = b.question.strip()[:8000]
+    if not question:
+        raise HTTPException(400, "Type a message.")
+    c = quick_of(db, user, b.chat_id) if b.chat_id else None
+    scope = Scope(project_ids=list(db.scalars(pk.my_project_ids(db, user))), source_ids=None, title="Chat", user_name=user.name, user_id=user.id, atlas=True)
+    return stream(Plan(scope=scope, question=question, chat_id=c.id if c else None, new_chat={"project_id": None, "user_id": user.id, "about": QUICK},
+                       source_ids=[], replace_from=_replace_from(db, c, b.replace_from), chat_dict=lambda d, ch: pk.chat_dict(ch, user, user.name)))
+
+
+@router.get("/api/personal/quick/chats/{cid}")
+def quick_get(cid: int, user: User = Depends(pk.pk_user), db: Session = Depends(get_db)):
+    c = quick_of(db, user, cid)
+    return {**pk.chat_dict(c, user, user.name), "messages": pk.messages(db, c)}
+
+
+@router.patch("/api/personal/quick/chats/{cid}")
+def quick_edit(cid: int, b: pk.ChatPatch, user: User = Depends(pk.pk_user), db: Session = Depends(get_db)):
+    c = quick_of(db, user, cid)
+    if b.title is not None:
+        if not b.title.strip():
+            raise HTTPException(400, "Give the chat a name.")
+        c.title = b.title.strip()[:200]
+    if b.starred is not None:
+        c.starred = b.starred
+    db.commit()
+    return pk.chat_dict(c, user, user.name)
+
+
+@router.delete("/api/personal/quick/chats/{cid}")
+def quick_remove(cid: int, user: User = Depends(pk.pk_user), db: Session = Depends(get_db)):
+    db.delete(quick_of(db, user, cid))
+    db.commit()
+    return {"ok": True}
