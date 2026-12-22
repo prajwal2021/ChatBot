@@ -3,7 +3,7 @@
    paste; each is kept whole, read for what was decided and what is still open, filed into a project and connected to the
    conversations it continues. Views: the Map, the Timeline, the Ledger, and Connect. */
 import { CalendarRange, CircleAlert, ListChecks, Network, Plug, Search, Sparkles, Waypoints } from "lucide-react";
-import { useRouter, useSearchParams } from "next/navigation";
+import { useSearchParams } from "next/navigation";
 import { Suspense, useCallback, useMemo, useState } from "react";
 import { useApi } from "@/lib/api";
 import { cn } from "@/lib/utils";
@@ -36,7 +36,6 @@ function Welcome({ go }: { go: () => void }) {
 }
 
 function Atlas() {
-  const router = useRouter();
   const params = useSearchParams();
   const me = useApi<Me>("/api/me");
   const [busy, setBusy] = useState(false);
@@ -56,8 +55,10 @@ function Atlas() {
     if (p?.type === "thread") q.set("thread", String(p.id));
     if (p?.type === "project") q.set("project", String(p.id));
     if (p?.type === "loose") q.set("project", "none");
-    router.replace(`/personal/atlas${q.size ? `?${q}` : ""}`, { scroll: false });
-  }, [router, view, pick]);
+    // straight to the address bar (useSearchParams follows it): what is open is this page's own state, nothing to ask the
+    // server for. router.replace stops answering once the page was loaded with a query in the address (a reload, a shared link).
+    window.history.replaceState(null, "", `${window.location.pathname}${q.size ? `?${q}` : ""}`);
+  }, [view, pick]);
   const [filter, setFilter] = useState<Filter>({ state: "all", topic: null, q: "" });
   const [spot, setSpot] = useState<Spot | null>(null);
   const [ask, setAsk] = useState<{ project: number | null } | null>(null);
