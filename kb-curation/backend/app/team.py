@@ -78,7 +78,7 @@ def chat_dict(db: Session, c: PkChat) -> dict:
 
 def my_chat(db: Session, user: User, cid: int) -> PkChat:
     c = db.get(PkChat, cid)
-    if c is None or c.about is None or c.user_id != user.id:     # someone else's, or a project chat: as if missing
+    if c is None or c.about in (None, "me") or c.user_id != user.id:     # someone else's, a project chat or an instant chat: as if missing
         raise HTTPException(404, "That chat does not exist.")
     return c
 
@@ -100,7 +100,7 @@ def scope(about: str, user: User = Depends(team_user), db: Session = Depends(get
 
 @router.get("/chats")
 def chats(user: User = Depends(team_user), db: Session = Depends(get_db)):
-    rows = db.scalars(select(PkChat).where(PkChat.user_id == user.id, PkChat.about.is_not(None)).order_by(PkChat.updated_at.desc()).limit(100))
+    rows = db.scalars(select(PkChat).where(PkChat.user_id == user.id, PkChat.about.is_not(None), PkChat.about != "me").order_by(PkChat.updated_at.desc()).limit(100))
     return [chat_dict(db, c) for c in rows]
 
 

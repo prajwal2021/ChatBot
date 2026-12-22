@@ -886,7 +886,7 @@ def _with_place(db: Session, rows, user: User) -> list[dict]:
     """Chat dicts with where each one lives: its project, or Team KB."""
     names = dict(db.execute(select(PkProject.id, PkProject.name)).all())
     return [{**chat_dict(c, user, user.name), "project": {"id": c.project_id, "name": names.get(c.project_id, "")} if c.project_id else None,
-             "team": c.project_id is None} for c in rows]
+             "team": c.project_id is None and c.about != "me", "quick": c.about == "me"} for c in rows]
 
 
 @router.get("/chats")

@@ -10,7 +10,7 @@ import { Modal } from "@/components/ui";
 const LIST: [string[], string][] = [
   [["⌘", "K"], "Search projects, chats and sources"],
   [["/"], "Search, too"],
-  [["N"], "New chat (in this project, or pick one)"],
+  [["N"], "New chat (in this project, or an instant one)"],
   [["C"], "Write in the message box"],
   [["⌘", "."], "Show or hide the side menu"],
   [["1", "–", "9"], "Pick an answer when the assistant asks"],

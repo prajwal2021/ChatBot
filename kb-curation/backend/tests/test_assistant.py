@@ -288,3 +288,104 @@ def test_after_answer(monkeypatch) -> None:
     assert asst.after("q", "a", title=True) == {"title": "Leave request dates"} and asst.after("q", "a") == {}   # only when asked for
     monkeypatch.setattr(ai, "ask_json", lambda *a, **k: (_ for _ in ()).throw(ai.AIError("down")))
     assert asst.after("q", "a") == {}
+
+
+@needs_db
+def test_instant_chat_reads_and_changes_atlas(env, monkeypatch) -> None:
+    """New chat with nothing to pick: every project of yours, and your Atlas to read and to change."""
+    from fastapi.testclient import TestClient
+
+    from app import ai, assistant as asst, atlas, personal as pk
+    from app.atlas_models import AtlasItem, AtlasLink, AtlasProject, AtlasThread
+    from app.db import get_db
+    from app.main import app
+    from app.models import PkChat, User
+    from app.users import current_user
+
+    s = env[0]
+    pat, lee = User(name="Pat", password_hash="x", personal_kb=True, team_role="member"), User(name="Lee", password_hash="x", personal_kb=True)
+    s.add_all([pat, lee])
+    s.flush()
+    billing = AtlasProject(user_id=pat.id, name="Billing export", summary="The billing export service on Postgres 16.", left_off="Refunds file undecided.")
+    s.add(billing)
+    s.flush()
+    t1 = AtlasThread(user_id=pat.id, origin="paste", external_id="a", title="Database choice", text="Person: use Postgres.", summary="Chose Postgres.",
+                     status="ready", project_id=billing.id)
+    t2 = AtlasThread(user_id=pat.id, origin="paste", external_id="b", title="Export job", text="Person: the job is deployed.", summary="Job deployed.", status="ready")
+    theirs = AtlasThread(user_id=lee.id, origin="paste", external_id="c", title="Lee's notes", text="Person: private.", summary="Private.", status="ready")
+    s.add_all([t1, t2, theirs])
+    s.flush()
+    task = AtlasItem(user_id=pat.id, thread_id=t1.id, kind="task", text="Write the nightly export job.", status="open")
+    s.add(task)
+    s.commit()
+    who = {"u": pat}
+    app.dependency_overrides[get_db] = lambda: s
+    app.dependency_overrides[current_user] = lambda: who["u"]
+
+    class Same:
+        def __getattr__(self, name):
+            return (lambda: None) if name == "close" else getattr(s, name)
+    monkeypatch.setattr(asst, "SessionLocal", Same)
+    monkeypatch.setattr(ai, "provider", lambda area=None: "openai")
+    monkeypatch.setattr(ai, "model", lambda kind="main", area=None: "gpt-test")
+    monkeypatch.setattr(asst, "after", lambda q, a, title=False: {"title": "Close the export task"} if title else {})
+    monkeypatch.setattr(atlas, "queue_brief", lambda pid: None)
+    monkeypatch.setattr(atlas.pk, "embed", lambda texts: None)
+    monkeypatch.setattr(asst, "_openai_results", results)
+    c = TestClient(app)
+
+    def chat(body):
+        r = c.post("/api/personal/quick/chat", json=body)
+        assert r.status_code == 200, r.text
+        return [json.loads(line[6:]) for line in r.text.split("\n\n") if line.startswith("data: ")]
+
+    try:
+        step, seen = script(("", [("atlas_thread", {"thread": str(t1.id)})]),
+                            ("", [("atlas_item", {"item": task.id, "status": "done"}), ("atlas_item", {"item": task.id, "status": "answered"}),
+                                  ("atlas_set_thread", {"thread": "Export job", "project": "Billing export", "state": "done"}),
+                                  ("atlas_link", {"thread": str(t2.id), "other": str(t1.id), "kind": "continues", "why": "Ships the job."}),
+                                  ("atlas_thread", {"thread": str(theirs.id)}), ("atlas_set_project", {"project": "Billing export", "name": "Billing"})]),
+                            (f"Closed the task (thread {t1.id}).", []))
+        monkeypatch.setattr(asst, "_openai_step", step)
+        evs = chat({"question": "The export job is done, close its task."})
+        assert "atlas_item" in seen[0]["names"] and "atlas_save" not in seen[0]["names"] and "save_note" not in seen[0]["names"]
+        assert "Billing export" in seen[0]["system"] and "Refunds file undecided." in seen[0]["system"] and "1 open tasks" in seen[0]["system"]
+        assert f"(item {task.id})" in seen[1]["msgs"][-1]["content"]                           # item numbers are given, so they can be changed
+        said = seen[2]["msgs"][-1]["content"]
+        assert "A task can be: open, done, dropped." in said and "No conversation in your Atlas matches" in said      # a wrong status; someone else's thread
+        s.expire_all()
+        assert s.get(AtlasItem, task.id).status == "done"
+        moved = s.get(AtlasThread, t2.id)
+        assert moved.project_id == billing.id and moved.state == "done" and moved.placed_by_person
+        ln = s.scalars(__import__("sqlalchemy").select(AtlasLink)).one()
+        assert (ln.src_id, ln.dst_id, ln.kind) == (t2.id, t1.id, "continues")
+        assert s.get(AtlasProject, billing.id).name == "Billing"
+        steps = [e for e in evs if e["type"] == "step" and e["status"] != "running"]
+        assert [e["status"] for e in steps] == ["done", "done", "error", "done", "done", "error", "done"]
+        assert steps[1]["label"] == f"Changing item {task.id} in Atlas"
+        done = next(e for e in evs if e["type"] == "done")
+        cid = done["chat"]["id"]
+        assert s.get(PkChat, cid).about == "me" and s.get(PkChat, cid).project_id is None
+
+        # it is one of your chats: in the side menu as an instant chat, not a Team KB one; it can be opened, renamed, deleted
+        row = next(x for x in c.get("/api/personal/chats").json() if x["id"] == cid)
+        assert row["quick"] is True and row["team"] is False and row["title"] == "Close the export task"
+        assert c.get("/api/personal/team/chats").json() == [] and c.get(f"/api/personal/team/chats/{cid}").status_code == 404
+        assert len(c.get(f"/api/personal/quick/chats/{cid}").json()["messages"]) == 2
+        assert c.patch(f"/api/personal/quick/chats/{cid}", json={"starred": True}).json()["starred"] is True
+        step, seen = script(("Yes.", []))
+        monkeypatch.setattr(asst, "_openai_step", step)
+        chat({"question": "Is it closed?", "chat_id": cid})
+        assert [m["content"] for m in seen[0]["msgs"]][-3:] == ["The export job is done, close its task.", f"Closed the task (thread {t1.id}).", "Is it closed?"]
+
+        who["u"] = lee                                                                         # nobody else's
+        assert c.get(f"/api/personal/quick/chats/{cid}").status_code == 404
+        assert c.post("/api/personal/quick/chat", json={"question": "hi", "chat_id": cid}).status_code == 404
+        who["u"] = pat
+        assert c.delete(f"/api/personal/quick/chats/{cid}").json() == {"ok": True}
+
+        # a project chat has no Atlas tools
+        names = asst.tool_names(asst.Scope(project_ids=[1], source_ids=None, title="x", note_project=1))
+        assert not any(n.startswith("atlas_") for n in names)
+    finally:
+        app.dependency_overrides.clear()

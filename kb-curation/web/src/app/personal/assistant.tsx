@@ -1,6 +1,6 @@
 "use client";
 import { ArrowUp, AtSign, Brain, Check, ChevronRight, Copy, CornerDownRight, FileText, Globe, List, Loader2, NotebookPen, Paperclip, Pencil, RotateCcw, Search,
-  Sparkles, Square, ThumbsDown, ThumbsUp, TriangleAlert, X } from "lucide-react";
+  Sparkles, Square, ThumbsDown, ThumbsUp, TriangleAlert, Waypoints, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { RichMarkdown } from "@/components/chat/markdown";
 import { api, API, isNetworkError, OFFLINE_MESSAGE } from "@/lib/api";
@@ -119,7 +119,8 @@ export function Markdown({ text, cites, onCite }: { text: string; cites: Cite[];
 }
 
 const ICON: Record<string, typeof Search> = { search_sources: Search, read_source: FileText, list_sources: List, save_note: NotebookPen,
-  search_platform: Globe, read_article: FileText };
+  search_platform: Globe, read_article: FileText, atlas_recall: Waypoints, atlas_map: Waypoints, atlas_thread: Waypoints,
+  atlas_item: Pencil, atlas_set_thread: Pencil, atlas_set_project: Pencil, atlas_link: Pencil };
 
 /** What it did, as Claude shows it: one quiet line ("Searched twice · read 3 sources") that opens into each step and
  *  its thinking. Open, with the current step shimmering, while it works. */

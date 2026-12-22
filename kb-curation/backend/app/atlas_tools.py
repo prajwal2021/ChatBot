@@ -4,6 +4,11 @@ Personal KB's), and what the Claude Code hook gets and gives.
 In: atlas_save keeps the conversation Claude is in (its turns, word for word), and the Claude Code sync hook sends every
 session by itself once the person turns that on. Out: atlas_recall gives Claude what is remembered about a subject
 before it answers, atlas_map the whole map, atlas_thread one conversation to carry on with.
+
+Changes: atlas_item, atlas_set_thread, atlas_set_project and atlas_link do what the person can do on the map by hand
+(close a task, reword a decision, rename or move a conversation, rename or merge a project, connect two conversations).
+Nothing here deletes a conversation or a project: that stays on the map. The Personal KB chat uses the same tools
+(assistant.py), all but atlas_save.
 """
 from __future__ import annotations
 
@@ -15,7 +20,8 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session, defer
 
 from . import atlas, work_core as core
-from .atlas_models import AtlasItem, AtlasLink, AtlasProject, AtlasSetting, AtlasThread
+from .atlas_models import (ITEM_KINDS, ITEM_STATUS, LINK_KINDS, PROJECT_STATUS, THREAD_STATES, AtlasItem, AtlasLink, AtlasProject, AtlasSetting,
+                           AtlasThread)
 from .models import User, now
 from .work_tools import Tool
 
@@ -58,7 +64,7 @@ def project_brief(db: Session, p: AtlasProject, items: int = 8) -> str:
     for label, kind, status in (("Decisions that stand", "decision", "active"), ("Open tasks", "task", "open"), ("Open questions", "question", "open")):
         rows = db.execute(q.where(AtlasItem.kind == kind, AtlasItem.status == status).limit(items)).all()
         if rows:
-            out.append(f"{label}:\n" + "\n".join(f"- {i.text} (thread {tid}, “{title}”)" for i, title, tid in rows))
+            out.append(f"{label}:\n" + "\n".join(f"- {i.text} (item {i.id}, thread {tid}, “{title}”)" for i, title, tid in rows))
     return "\n".join(out)
 
 
@@ -72,7 +78,7 @@ def t_recall(db: Session, ctx: core.Ctx, a: dict) -> str:
         items = atlas.find_items(db, user, topic, pid, 12)
         if items:
             out.append("Remembered about this:\n" + "\n".join(
-                f"- [{i.kind}{', ' + i.status if i.status else ''}] {i.text} (thread {t.id}, “{t.title}”, {_when(t.last_at)})" for i, t in items))
+                f"- [{i.kind}{', ' + i.status if i.status else ''}] {i.text} (item {i.id}, thread {t.id}, “{t.title}”, {_when(t.last_at)})" for i, t in items))
         found = atlas.search(db, user, topic, pid, k=6)
         if found:
             out.append("From the conversations themselves:\n\n" + "\n\n".join(
@@ -130,7 +136,7 @@ def t_thread(db: Session, ctx: core.Ctx, a: dict) -> str:
     head = [f"# “{t.title}” (thread {t.id}) · {t.state} · {_when(t.started_at or t.created_at)} to {_when(t.last_at)}",
             f"Project: {p.name}" if p else "Not in a project yet.", t.summary or "(not read yet)"]
     if items:
-        head.append("Remembered from it:\n" + "\n".join(f"- [{i.kind}{', ' + i.status if i.status else ''}] {i.text}" for i in items))
+        head.append("Remembered from it:\n" + "\n".join(f"- [{i.kind}{', ' + i.status if i.status else ''}] {i.text} (item {i.id})" for i in items))
     if links:
         head.append("Connected:\n" + "\n".join(
             (f"- it {LINK_WORDS[ln.kind]} thread {ln.dst_id}" if ln.src_id == t.id else f"- thread {ln.src_id} {LINK_WORDS[ln.kind]} it")
@@ -182,6 +188,153 @@ def t_save(db: Session, ctx: core.Ctx, a: dict) -> str:
             f"for decisions, tasks and links now. Next time in this conversation, save only what was said since, with thread {t.id}.")
 
 
+# ── changes ───────────────────────────────────────────────────────────────────
+
+def _say(i: AtlasItem) -> str:
+    return f"item {i.id} [{i.kind}{', ' + i.status if i.status else ''}] “{i.text}”"
+
+
+def t_item(db: Session, ctx: core.Ctx, a: dict) -> str:
+    """Add, change or remove one remembered item."""
+    user = ctx.user
+    if a.get("item") in (None, ""):
+        kind, text = str(a.get("kind") or "").strip().lower(), str(a.get("text") or "").strip()
+        if not a.get("thread") or kind not in ITEM_KINDS or len(text) < 2:
+            raise ValueError("To add an item give thread, kind (decision, task, question, highlight or milestone) and text. To change one give its item number.")
+        t = _thread(db, user, a["thread"])
+        i = AtlasItem(user_id=user.id, thread_id=t.id, kind=kind, text=text[:600], status=ITEM_STATUS[kind][0], by_person=True)
+        db.add(i)
+        db.commit()
+        atlas.queue_brief(t.project_id)
+        return f"Added {_say(i)} to thread {t.id} (“{t.title}”)."
+    i = db.get(AtlasItem, int(a["item"])) if str(a["item"]).strip().isdigit() else None
+    if i is None or i.user_id != user.id:
+        raise HTTPException(404, f"There is no item {a['item']} in your Atlas. atlas_recall and atlas_thread give the item numbers.")
+    pid = db.scalar(select(AtlasThread.project_id).where(AtlasThread.id == i.thread_id))
+    if a.get("remove"):
+        was = _say(i)
+        db.delete(i)
+        db.commit()
+        atlas.queue_brief(pid)
+        return f"Removed {was}."
+    status, text = a.get("status"), str(a.get("text") or "").strip()
+    if status is None and not text:
+        raise ValueError("Say what to change: status, text, or remove.")
+    if status is not None:
+        status = str(status).strip().lower()
+        if status not in ITEM_STATUS[i.kind] or not status:
+            raise ValueError(f"A {i.kind} can be: {', '.join(x for x in ITEM_STATUS[i.kind] if x) or 'nothing else (it has no status)'}.")
+        i.status, i.note = status, ""
+    if text:
+        i.text, i.by_person = text[:600], True
+    i.updated_at = now()
+    db.commit()
+    atlas.queue_brief(pid)
+    return f"Changed: {_say(i)}."
+
+
+def t_set_thread(db: Session, ctx: core.Ctx, a: dict) -> str:
+    """Rename a conversation, set its state, or move it to a project."""
+    user = ctx.user
+    t = _thread(db, user, a["thread"])
+    was, done = t.project_id, []
+    if (title := str(a.get("title") or "").strip()):
+        t.title, t.titled_by_person = title[:300], True
+        done.append(f"renamed to “{t.title}”")
+    if a.get("state") is not None:
+        state = str(a["state"]).strip().lower()
+        if state not in THREAD_STATES:
+            raise ValueError(f"A conversation can be: {', '.join(THREAD_STATES)}.")
+        t.state = state
+        done.append(f"marked {state}")
+    if a.get("project") is not None:
+        ref = str(a["project"]).strip()
+        if ref.lower() in ("", "none"):
+            t.project_id, t.placed_by_person = None, True
+            done.append("taken out of its project")
+        else:
+            try:
+                p = _project(db, user, ref)
+            except HTTPException:
+                if not a.get("create_project") or ref.isdigit():
+                    raise
+                p = atlas.new_project(db, user.id, ref, by_person=True)
+                db.flush()
+            t.project_id, t.placed_by_person = p.id, True
+            done.append(f"moved to project “{p.name}” (project {p.id})")
+    if not done:
+        raise ValueError("Say what to change: title, state or project.")
+    t.updated_at = now()
+    db.commit()
+    if t.project_id != was:
+        atlas.queue_brief(was)
+        atlas.queue_brief(t.project_id)
+    return f"Thread {t.id} (“{t.title}”): {', '.join(done)}."
+
+
+def t_set_project(db: Session, ctx: core.Ctx, a: dict) -> str:
+    """Create a project, rename one, set its status, or merge it into another."""
+    user = ctx.user
+    if a.get("create"):
+        p = atlas.new_project(db, user.id, str(a["create"]), by_person=True)
+        db.commit()
+        return f"Project “{p.name}” is project {p.id}. Move conversations into it with atlas_set_thread."
+    if not a.get("project"):
+        raise ValueError("Give project (to change one) or create (a name for a new one).")
+    p = _project(db, user, a["project"])
+    if a.get("merge_into"):
+        into = _project(db, user, a["merge_into"])
+        if into.id == p.id:
+            raise ValueError("Pick another project to merge into.")
+        n = db.scalar(select(func.count()).select_from(AtlasThread).where(AtlasThread.project_id == p.id)) or 0
+        for t in db.scalars(select(AtlasThread).options(defer(AtlasThread.text)).where(AtlasThread.project_id == p.id)):
+            t.project_id = into.id
+        into.aliases = list(dict.fromkeys([*(into.aliases or []), *(p.aliases or []), p.name]))[-30:]
+        name = p.name
+        db.delete(p)
+        db.commit()
+        atlas.queue_brief(into.id)
+        return f"Merged “{name}” into “{into.name}” (project {into.id}): {n} conversations moved, and “{name}” is gone."
+    done = []
+    if (name := str(a.get("name") or "").strip()):
+        p.name, p.named_by_person = name[:80], True
+        done.append(f"renamed to “{p.name}”")
+    if a.get("status") is not None:
+        status = str(a["status"]).strip().lower()
+        if status not in PROJECT_STATUS:
+            raise ValueError(f"A project can be: {', '.join(PROJECT_STATUS)}.")
+        p.status = status
+        done.append(f"marked {status}")
+    if not done:
+        raise ValueError("Say what to change: name, status or merge_into.")
+    p.updated_at = now()
+    db.commit()
+    return f"Project {p.id} (“{p.name}”): {', '.join(done)}."
+
+
+def t_link(db: Session, ctx: core.Ctx, a: dict) -> str:
+    """Connect two conversations, change how they connect, or disconnect them."""
+    user = ctx.user
+    src, dst = _thread(db, user, a["thread"]), _thread(db, user, a["other"])
+    kind = str(a.get("kind") or "related").strip().lower()
+    if src.id == dst.id:
+        raise ValueError("Pick two different conversations.")
+    old = db.scalars(select(AtlasLink).where(((AtlasLink.src_id == src.id) & (AtlasLink.dst_id == dst.id))
+                                             | ((AtlasLink.src_id == dst.id) & (AtlasLink.dst_id == src.id)))).all()
+    if kind == "none":
+        for ln in old:
+            db.delete(ln)
+        db.commit()
+        return f"Thread {src.id} and thread {dst.id} are {'no longer connected' if old else 'not connected'}."
+    if kind not in LINK_KINDS:
+        raise ValueError(f"A connection can be: {', '.join(LINK_KINDS)}, or none to remove it.")
+    for ln in old:
+        db.delete(ln)
+    db.add(AtlasLink(user_id=user.id, src_id=src.id, dst_id=dst.id, kind=kind, why=str(a.get("why") or "").strip()[:500], by_person=True))
+    db.commit()
+    return f"Thread {src.id} (“{src.title}”) now {LINK_WORDS[kind]} thread {dst.id} (“{dst.title}”)."
+
+
 THREAD = {"type": "string", "description": "A conversation in Atlas: its thread number (atlas_save, atlas_map and atlas_recall give it) or its title."}
 PROJECT = {"type": "string", "description": "A project in Atlas: its id or name."}
 
@@ -208,6 +361,34 @@ TOOLS: list[Tool] = [
     Tool("atlas_thread", "Open one earlier conversation from Atlas to carry on with it: its summary, what was decided and is still open, "
          "what it connects to, and the conversation itself in parts of about 12,000 characters (the last part first).",
          {"thread": THREAD, "part": {"type": "integer", "description": "Which part of the conversation (default: the last)."}}, ["thread"], t_thread),
+    Tool("atlas_item", "Change what Atlas remembers, when the person asks: close or reopen a task, mark a question answered, mark a "
+         "decision superseded, reword an item, remove one, or add a new decision, task, question, highlight or milestone to a "
+         "conversation. Item numbers come from atlas_recall and atlas_thread.",
+         {"item": {"type": "integer", "description": "The item to change or remove. Leave out to add a new one."},
+          "status": {"type": "string", "description": "task: open, done or dropped. question: open, answered or dropped. decision: active or superseded."},
+          "text": {"type": "string", "description": "The new wording, or the text of a new item."},
+          "remove": {"type": "boolean", "description": "True to remove the item."},
+          "thread": THREAD, "kind": {"type": "string", "description": "For a new item: decision, task, question, highlight or milestone."}},
+         [], t_item, writes=True),
+    Tool("atlas_set_thread", "Change one conversation in Atlas, when the person asks: rename it, set its state (active, blocked, paused, "
+         "done), or move it to another project (project “none” takes it out of its project).",
+         {"thread": THREAD, "title": {"type": "string"}, "state": {"type": "string", "description": "active, blocked, paused or done."},
+          "project": {"type": "string", "description": "The project to move it to: its id or name, or “none”."},
+          "create_project": {"type": "boolean", "description": "True to create the project when no project has that name."}},
+         ["thread"], t_set_thread, writes=True),
+    Tool("atlas_set_project", "Change the projects in Atlas, when the person asks: create one, rename one, set its status (active, paused, "
+         "done), or merge one into another (its conversations move and it is removed, which cannot be undone: confirm first).",
+         {"project": PROJECT, "name": {"type": "string", "description": "Its new name."},
+          "status": {"type": "string", "description": "active, paused or done."},
+          "merge_into": {"type": "string", "description": "The project (id or name) this one is merged into."},
+          "create": {"type": "string", "description": "The name of a new project to create."}},
+         [], t_set_project, writes=True),
+    Tool("atlas_link", "Connect two conversations in Atlas, change how they connect, or disconnect them, when the person asks. The "
+         "first one continues, depends on, supersedes, duplicates or is related to the other.",
+         {"thread": THREAD, "other": {"type": "string", "description": "The other conversation: its thread number or title."},
+          "kind": {"type": "string", "description": "continues, related, depends_on, supersedes or duplicates; none removes the connection."},
+          "why": {"type": "string", "description": "One line on how they connect."}},
+         ["thread", "other"], t_link, writes=True),
 ]
 BY_NAME = {t.name: t for t in TOOLS}
 
@@ -215,7 +396,9 @@ HELP = ("Atlas is this person's memory of everything they do in Claude, kept out
         "conversation gets long or a new one starts. At the start of a conversation about their work, call atlas_recall with "
         "what it is about and go by what it returns. Keep the conversation with atlas_save (the turns word for word): when "
         "something is decided or finished, about every ten turns, and before the conversation ends. atlas_map shows all their "
-        "projects and conversations; atlas_thread opens one to carry on.")
+        "projects and conversations; atlas_thread opens one to carry on. When the person asks to change what is remembered (close "
+        "a task, reword a decision, rename or move a conversation, rename or merge a project, connect two conversations), use "
+        "atlas_item, atlas_set_thread, atlas_set_project and atlas_link, and tell them what changed.")
 
 
 # ── Claude Code: the sync hook ────────────────────────────────────────────────
