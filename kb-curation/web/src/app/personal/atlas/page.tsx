@@ -4,7 +4,7 @@
    conversations it continues. Views: the Map, the Timeline, the Ledger, and Connect. */
 import { CalendarRange, CircleAlert, ListChecks, Network, Plug, Search, Sparkles, Waypoints } from "lucide-react";
 import { useSearchParams } from "next/navigation";
-import { Suspense, useCallback, useMemo, useState } from "react";
+import { Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import { useApi } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { ErrorNote, Loading } from "@/components/ui";
@@ -63,6 +63,14 @@ function Atlas() {
   const [spot, setSpot] = useState<Spot | null>(null);
   const [ask, setAsk] = useState<{ project: number | null } | null>(null);
   const [kind, setKind] = useState<ItemKind | "all">("all");
+  // ?item=45 (a link from the chat): open its conversation at the words it came from, then keep only the conversation in the address
+  const wantItem = Number(params.get("item") ?? 0);
+  useEffect(() => {
+    if (!wantItem || !g) return;
+    const i = g.items.find((x) => x.id === wantItem);
+    if (i) setSpot({ thread: i.thread_id, at: i.at, quote: i.quote });   // eslint-disable-line react-hooks/set-state-in-effect
+    window.history.replaceState(null, "", `${window.location.pathname}${i ? `?thread=${i.thread_id}` : ""}`);
+  }, [wantItem, !!g]);   // eslint-disable-line react-hooks/exhaustive-deps
   const reload = d.reload;
   const totals = useMemo(() => ({
     decision: g?.items.filter((i) => i.kind === "decision" && i.status === "active").length ?? 0,

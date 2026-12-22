@@ -292,7 +292,7 @@ function SourcesRow({ cites, onCite, extra }: { cites: Cite[]; onCite: (c: Cite)
           return (
             <button key={c.source_id} onClick={() => onCite(c)} title={c.snippet.slice(0, 300)}
               className="flex max-w-[300px] items-center gap-2 rounded-lg border border-line bg-white py-1 pl-1.5 pr-2.5 text-[12.5px] transition-colors hover:border-neutral-400 hover:bg-subtle">
-              <span className="grid size-5 shrink-0 place-items-center rounded bg-blue-50 text-blue-600"><FileText className="size-3" /></span>
+              <span className={cn("grid size-5 shrink-0 place-items-center rounded", c.atlas ? "bg-indigo-50 text-indigo-600" : "bg-blue-50 text-blue-600")}>{c.atlas ? <Waypoints className="size-3" /> : <FileText className="size-3" />}</span>
               <span className="truncate text-neutral-700">{c.title}{extra?.(c)}</span>
               <span className="shrink-0 text-[11px] tabular-nums text-neutral-400">{nums.join(", ")}</span>
             </button>
@@ -304,9 +304,10 @@ function SourcesRow({ cites, onCite, extra }: { cites: Cite[]; onCite: (c: Cite)
 }
 
 /** The conversation: your messages (editable), the assistant's answers with what it did, citations, actions and follow-ups. */
-export function Thread({ msgs, busy, readOnly, onSend, onCite, onSaveNote, citeExtra, onPatch }: {
+export function Thread({ msgs, busy, readOnly, onSend, onCite, onSaveNote, citeExtra, onPatch, atlas }: {
   msgs: Msg[]; busy: boolean; readOnly?: boolean; onSend: (text: string, replaceFrom?: number) => void; onCite: (c: Cite) => void;
   onSaveNote?: (m: Msg) => void; citeExtra?: (c: Cite) => ReactNode; onPatch?: (id: number, f: (m: Msg) => Msg) => void;
+  atlas?: boolean;                        // the instant chat: its answers link into Atlas
 }) {
   const [editing, setEditing] = useState<{ id: number; text: string } | null>(null);
   const [copied, setCopied] = useState<number | null>(null);
@@ -353,11 +354,11 @@ export function Thread({ msgs, busy, readOnly, onSend, onCite, onSaveNote, citeE
               m.meta?.ask ? (
                 <div className="rounded-2xl border border-line bg-white p-4 shadow-[0_1px_2px_rgba(0,0,0,0.04)]">
                   <p className="mb-2 flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-brand"><Sparkles className="size-3" /> A quick question</p>
-                  <RichMarkdown text={m.content} cites={m.citations} onCite={onCite} streaming={streaming} />
+                  <RichMarkdown text={m.content} cites={m.citations} onCite={onCite} streaming={streaming} atlas={atlas} />
                   {!readOnly && <AskCard ask={m.meta.ask} disabled={busy || !isLast} onAnswer={(t) => onSend(t)} answered={isLast ? undefined : next?.role === "user" ? next.content : ""} />}
                 </div>
               ) : (
-                <RichMarkdown text={m.content} cites={m.citations} onCite={onCite} streaming={streaming} />
+                <RichMarkdown text={m.content} cites={m.citations} onCite={onCite} streaming={streaming} atlas={atlas} />
               )
             )}
             {m.stopped && <p className="mt-2 text-xs text-orange-700">Stopped. This answer was not saved.</p>}

@@ -1,7 +1,8 @@
 "use client";
 
 /** A citation as the ask endpoints return it. by and project: who added the source, and where. */
-export type Cite = { n: number; source_id: number; title: string; snippet: string; by?: string; project?: string };
+export type Cite = { n: number; source_id: number; title: string; snippet: string; by?: string; project?: string;
+  atlas?: { thread: number; item?: number } };
 
 /** The answer text with **bold**, line breaks and its [n] citations as buttons. */
 export function Answer({ text, cites, onCite }: { text: string; cites: Cite[]; onCite: (c: Cite) => void }) {

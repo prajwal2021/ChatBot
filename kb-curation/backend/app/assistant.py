@@ -123,7 +123,9 @@ def system_prompt(db: Session, scope: Scope) -> str:
               "decided, is still to do, is open or was finished. When a message touches their work, something done or decided before, or "
               "where something stands, look in Atlas before you answer: atlas_recall for a subject or a project, atlas_map for the whole "
               "picture, atlas_thread to read a conversation itself. The overview below is only a start; details come from the tools. Facts "
-              "from Atlas have no passage number: name the conversation instead, like (thread 12).\n"
+              "from Atlas are cited like facts from sources: the Atlas tools end each remembered item and each conversation with a number "
+              "in square brackets, and you put that number right after every fact you take from it, like [3]. The person clicks it to "
+              "open that conversation at the words it came from, so every decision, task, question and quoted fact needs its number.\n"
               "- You can change Atlas when the person asks: atlas_item closes, reopens, rewords, adds or removes a decision, task or "
               "question; atlas_set_thread renames a conversation, sets its state or moves it to a project; atlas_set_project creates, "
               "renames or merges projects; atlas_link connects conversations. Look up the item or thread number first, make the change, "
@@ -207,6 +209,8 @@ TOOLS = {
         "required": ["title", "content"]},
 }
 
+
+ATLAS_ITEM, ATLAS_THREAD = re.compile(r"\bitem (\d+)\b"), re.compile(r"\bthread (\d+)\b")
 
 # Atlas, for the instant chat: the connector's own tools (atlas_tools), all but atlas_save (the chat is not a Claude conversation)
 ATLAS = {t.name: t for t in atlas_tools.TOOLS if t.name != "atlas_save"}
@@ -357,9 +361,29 @@ class Turn:
         if ATLAS[name].writes:
             self.changed = True
             return out, out[:110], False
+        out = self.cite_atlas(out)
         short = {"atlas_recall": "nothing remembered" if out.startswith("Nothing is remembered") else "from your Atlas",
                  "atlas_map": f"{out.count('## ')} projects", "atlas_thread": "opened"}.get(name, "done")
         return out, short, False
+
+    def cite_atlas(self, out: str) -> str:
+        """What an Atlas tool returned, with a citation number at the end of every line that names a remembered item or a
+        conversation, so the answer can cite it and the person can open it. Only the person's own items and threads."""
+        uid = self.scope.user_id
+        items = {i.id: i for i in self.db.scalars(select(AtlasItem).where(AtlasItem.user_id == uid, AtlasItem.id.in_({int(x) for x in ATLAS_ITEM.findall(out)})))}
+        tids = {int(x) for x in ATLAS_THREAD.findall(out)} | {i.thread_id for i in items.values()}
+        threads = {t.id: t for t in self.db.execute(select(AtlasThread.id, AtlasThread.title, AtlasThread.summary).where(AtlasThread.user_id == uid, AtlasThread.id.in_(tids)))}
+        lines = out.split("\n")
+        for k, line in enumerate(lines):
+            i = next((items[int(x)] for x in ATLAS_ITEM.findall(line) if int(x) in items), None)
+            t = threads.get(i.thread_id) if i else next((threads[int(x)] for x in ATLAS_THREAD.findall(line) if int(x) in threads), None)
+            if t is None or line.startswith("To carry on"):
+                continue
+            n = self.number({"source_id": -t.id, "position": ("item", i.id) if i else ("thread", t.id), "title": t.title or "Untitled conversation",
+                             "text": (i.quote or i.text) if i else (t.summary or t.title), "by": "", "project": "Atlas",
+                             "atlas": {"thread": t.id, **({"item": i.id} if i else {})}})
+            lines[k] = f"{line} [{n}]"
+        return "\n".join(lines)
 
     def run(self, name: str, args: dict) -> tuple[str, str, bool]:
         """(text for the model, short result, failed)."""
@@ -658,7 +682,8 @@ def converse(db: Session, scope: Scope, question: str, past: list[dict]) -> Iter
         yield {"type": "text", "delta": answer}
     used = sorted({int(x) for x in CITE.findall(answer) if 0 < int(x) <= len(turn.passages)})
     cites = [{"n": k, "source_id": turn.passages[k - 1]["source_id"], "title": turn.passages[k - 1]["title"], "snippet": turn.passages[k - 1]["text"][:700],
-              "by": turn.passages[k - 1]["by"], "project": turn.passages[k - 1]["project"]} for k in used]
+              "by": turn.passages[k - 1]["by"], "project": turn.passages[k - 1]["project"],
+              **({"atlas": turn.passages[k - 1]["atlas"]} if turn.passages[k - 1].get("atlas") else {})} for k in used]
     yield {"type": "result", "text": answer.strip(), "cites": cites, "steps": turn.steps, "thinking": thinking[-6000:], "ask": turn.ask,
            "saved": turn.saved}
 

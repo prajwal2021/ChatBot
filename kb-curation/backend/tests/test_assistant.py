@@ -340,17 +340,18 @@ def test_instant_chat_reads_and_changes_atlas(env, monkeypatch) -> None:
         return [json.loads(line[6:]) for line in r.text.split("\n\n") if line.startswith("data: ")]
 
     try:
-        step, seen = script(("", [("atlas_thread", {"thread": str(t1.id)})]),
+        step, seen = script(("Looking. ", [("atlas_thread", {"thread": str(t1.id)})]),
                             ("", [("atlas_item", {"item": task.id, "status": "done"}), ("atlas_item", {"item": task.id, "status": "answered"}),
                                   ("atlas_set_thread", {"thread": "Export job", "project": "Billing export", "state": "done"}),
                                   ("atlas_link", {"thread": str(t2.id), "other": str(t1.id), "kind": "continues", "why": "Ships the job."}),
                                   ("atlas_thread", {"thread": str(theirs.id)}), ("atlas_set_project", {"project": "Billing export", "name": "Billing"})]),
-                            (f"Closed the task (thread {t1.id}).", []))
+                            (f"Closed the task [2] (thread {t1.id}).", []))
         monkeypatch.setattr(asst, "_openai_step", step)
         evs = chat({"question": "The export job is done, close its task."})
         assert "atlas_item" in seen[0]["names"] and "atlas_save" not in seen[0]["names"] and "save_note" not in seen[0]["names"]
         assert "Billing export" in seen[0]["system"] and "Refunds file undecided." in seen[0]["system"] and "1 open tasks" in seen[0]["system"]
-        assert f"(item {task.id})" in seen[1]["msgs"][-1]["content"]                           # item numbers are given, so they can be changed
+        got = seen[1]["msgs"][-1]["content"]
+        assert f"(item {task.id}) [2]" in got and "(thread %d) · active" % t1.id in got and "[1]" in got       # item numbers to change them, citation numbers to cite them
         said = seen[2]["msgs"][-1]["content"]
         assert "A task can be: open, done, dropped." in said and "No conversation in your Atlas matches" in said      # a wrong status; someone else's thread
         s.expire_all()
@@ -365,6 +366,8 @@ def test_instant_chat_reads_and_changes_atlas(env, monkeypatch) -> None:
         assert steps[1]["label"] == f"Changing item {task.id} in Atlas"
         done = next(e for e in evs if e["type"] == "done")
         cid = done["chat"]["id"]
+        cites = done["message"]["citations"]                                                   # a cited Atlas fact opens its conversation at its words
+        assert [(x["n"], x["atlas"], x["source_id"], x["title"]) for x in cites] == [(2, {"thread": t1.id, "item": task.id}, -t1.id, "Database choice")]
         assert s.get(PkChat, cid).about == "me" and s.get(PkChat, cid).project_id is None
 
         # it is one of your chats: in the side menu as an instant chat, not a Team KB one; it can be opened, renamed, deleted
@@ -376,7 +379,7 @@ def test_instant_chat_reads_and_changes_atlas(env, monkeypatch) -> None:
         step, seen = script(("Yes.", []))
         monkeypatch.setattr(asst, "_openai_step", step)
         chat({"question": "Is it closed?", "chat_id": cid})
-        assert [m["content"] for m in seen[0]["msgs"]][-3:] == ["The export job is done, close its task.", f"Closed the task (thread {t1.id}).", "Is it closed?"]
+        assert [m["content"] for m in seen[0]["msgs"]][-3:] == ["The export job is done, close its task.", f"Looking. \n\nClosed the task  (thread {t1.id}).", "Is it closed?"]
 
         who["u"] = lee                                                                         # nobody else's
         assert c.get(f"/api/personal/quick/chats/{cid}").status_code == 404
