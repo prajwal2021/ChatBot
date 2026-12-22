@@ -1,5 +1,5 @@
 "use client";
-import { ArrowRight, ArrowUpRight, BookOpenCheck, Check, FlaskConical, KeyRound, Lock, LogIn, LogOut, Mail, Orbit, Radar, ShieldCheck, Users, X, type LucideIcon } from "lucide-react";
+import { ArrowRight, ArrowUpRight, BookOpenCheck, Check, FlaskConical, KeyRound, Lock, LogIn, LogOut, Mail, Orbit, Radar, ShieldCheck, Users, Waypoints, X, type LucideIcon } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
@@ -39,8 +39,12 @@ const PRODUCTS: Product[] = [
     href: () => "/agentscope/", can: (me) => me.is_admin || me.agentscope },
   { id: "personal", name: "Personal KB", group: "Your work", icon: Lock, tint: "bg-ink",
     tagline: "Your own files and notes, with an assistant that answers from them.",
-    points: ["Upload PDFs, Word files and notes", "Private, or shared with a project team", "Answers cite the exact passage"],
+    points: ["New chat opens at once, across every project", "Upload PDFs, Word files and notes; private or shared", "Answers cite the exact passage"],
     href: () => "/personal", can: (me) => me.personal_kb, more: "/products/personal-kb" },
+  { id: "atlas", name: "Atlas", group: "Your work", icon: Waypoints, tint: "bg-indigo-600",
+    tagline: "Everything you did in Claude, as one map and one memory.",
+    points: ["Keeps every Claude conversation whole", "Decisions, tasks and open questions, each with its quote", "Claude and your chat pick up where you left off"],
+    href: () => "/personal/atlas", can: (me) => me.personal_kb },
   { id: "team", name: "Team KB", group: "Your work", icon: Users, tint: "bg-sky-600",
     tagline: "Ask about what everyone on the dev team is working on.",
     points: ["Searches the team's Personal KB projects", "Ask about one person, a role or everyone", "Private to whoever asks"],

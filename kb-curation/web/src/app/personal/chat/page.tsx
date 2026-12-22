@@ -1,7 +1,7 @@
 "use client";
 import { Sparkles } from "lucide-react";
 import { Suspense, useCallback, useEffect, useRef, useState } from "react";
-import { useSearchParams } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { api, useApi } from "@/lib/api";
 import { Loading, Modal, useToast } from "@/components/ui";
 import { type Cite } from "../answer";
@@ -24,6 +24,9 @@ export default function ChatPage() {
 
 function InstantChat() {
   const toast = useToast();
+  const router = useRouter();
+  // a citation from Atlas opens that conversation there (at the item's words); one from a file shows its passage
+  const openCite = (c: Cite) => (c.atlas ? router.push(`/personal/atlas?${c.atlas.item ? `item=${c.atlas.item}` : `thread=${c.atlas.thread}`}`) : setCite(c));
   const me = useApi<Me>("/api/me");
   const [chat, setChat] = useState<Chat | null>(null);              // the chat on screen; null: a new one
   const [question, setQuestion] = useState("");
@@ -33,8 +36,8 @@ function InstantChat() {
   const atBottom = useRef(true);
   const chatId = chat?.id ?? null;
   const body = useCallback(() => ({ chat_id: chatId }), [chatId]);
-  const onChat = useCallback((c: Chat) => { setChat(c); chatsChanged(); }, []);
-  const onError = useCallback((msg: string, q: string) => { toast(msg, true); setQuestion((cur) => cur || q); }, [toast]);
+  const onChat = useCallback((c: Chat) => { setChat(c); chatsChanged(); }, [setChat]);
+  const onError = useCallback((msg: string, q: string) => { toast(msg, true); setQuestion((cur) => cur || q); }, [toast, setQuestion]);
   const { msgs, setMsgs, busy, send, stop, patch } = useAssistant<Chat>({ url: `${Q}/chat`, body, onChat, onError });
   useEffect(() => { if (atBottom.current) end.current?.scrollIntoView({ block: "end" }); }, [msgs]);
 
@@ -92,7 +95,7 @@ function InstantChat() {
     <div className="flex h-full flex-col bg-white">
       <div className="scroll-thin min-h-0 flex-1 overflow-y-auto px-5 py-6"
         onScroll={(e) => { const t = e.currentTarget; atBottom.current = t.scrollHeight - t.scrollTop - t.clientHeight < 80; }}>
-        <Thread msgs={msgs} busy={busy} onSend={(t, r) => ask(t, r)} onCite={setCite} onPatch={patch}
+        <Thread atlas msgs={msgs} busy={busy} onSend={(t, r) => ask(t, r)} onCite={openCite} onPatch={patch}
           citeExtra={(c) => <span className="text-muted"> · {c.project}</span>} />
         <div ref={end} />
       </div>

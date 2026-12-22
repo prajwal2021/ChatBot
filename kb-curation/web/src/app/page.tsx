@@ -104,7 +104,7 @@ export default function AllHome() {
                 <Link href="/personal" className="group flex flex-col rounded-2xl border border-dashed border-neutral-300 bg-white/60 p-5 transition-colors hover:border-neutral-400 hover:bg-white">
                   <span className="flex size-10 items-center justify-center rounded-xl bg-ink text-white"><Lock className="size-4" /></span>
                   <span className="mt-3 text-base font-semibold group-hover:underline">Personal KB</span>
-                  <span className="mt-1 text-sm text-muted">Projects of files and notes, just for you or shared with a team. Upload PDFs, Word files and more, then ask questions and get answers only from them.</span>
+                  <span className="mt-1 text-sm text-muted">Your files and notes with an assistant that answers from them, and Atlas: a map and memory of everything you did in Claude. New chat opens at once and knows both.</span>
                   <span className="mt-auto flex items-center gap-1.5 pt-4 text-[13px] font-medium">Open Personal KB <ArrowRight className="size-3.5" /></span>
                 </Link>
               )}

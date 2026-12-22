@@ -7,6 +7,7 @@ import { createPortal } from "react-dom";
 import ReactMarkdown from "react-markdown";
 import rehypeHighlight from "rehype-highlight";
 import rehypeKatex from "rehype-katex";
+import Link from "next/link";
 import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
 import { cn } from "@/lib/utils";
@@ -15,11 +16,12 @@ import { cn } from "@/lib/utils";
    language and a Copy button, math, callout boxes (> [!NOTE] …) and numbered citation chips that preview their passage
    on hover and open it on click. Safe to render while the answer is still streaming in. */
 
-export type CiteRef = { n: number; source_id: number; title: string; snippet: string; by?: string; project?: string };
+export type CiteRef = { n: number; source_id: number; title: string; snippet: string; by?: string; project?: string;
+  atlas?: { thread: number; item?: number } };          // from Atlas: opens that conversation, at the item's words when it has one
 
 /** Make half-written Markdown render cleanly: close an open code block, drop a citation still being typed ("[1"),
  *  turn [1, 2] into [1][2], and \( \) / \[ \] math into $$ form. */
-export function prepare(text: string, streaming: boolean): string {
+export function prepare(text: string, streaming: boolean, atlas = false): string {
   let t = text
     .replace(/\\\[([\s\S]+?)\\\]/g, (_, m) => `\n$$\n${m.trim()}\n$$\n`)
     .replace(/\\\(([\s\S]+?)\\\)/g, (_, m) => `$$${m.trim()}$$`)
@@ -30,6 +32,9 @@ export function prepare(text: string, streaming: boolean): string {
     if ((t.match(/^```/gm) ?? []).length % 2 === 1) t += "\n```";
     t = t.replace(/\[\d{0,3}$/, "");
   }
+  // a bare "thread 12", "project 3" or "item 45" becomes a link into Atlas too (not inside code or an existing link)
+  if (atlas) t = t.replace(/(```[\s\S]*?```|`[^`\n]*`|\[[^\]\n]*\]\([^)\n]*\))|\b(thread|project|item) (\d{1,9})\b/gi,
+    (m, skip: string | undefined, kind: string, id: string) => (skip ? m : `[${m}](#atlas-${kind.toLowerCase()}-${id})`));
   // [n] becomes a citation link, except a Markdown link ([n](…)) or a reference definition at the start of a line ([n]: url)
   return t.replace(/\[(\d{1,3})\](?!\()/g, (m, n: string, at: number, all: string) => {
     const lineStart = all.lastIndexOf("\n", at - 1) + 1;
@@ -138,14 +143,19 @@ export function CiteChip({ c, n, onOpen }: { c?: CiteRef; n: number; onOpen?: (c
           </span>
           {(c.by || c.project) && <span className="mt-0.5 block truncate text-[11px] text-muted">{[c.project, c.by && `added by ${c.by}`].filter(Boolean).join(" · ")}</span>}
           <span className="mt-2 line-clamp-5 block border-l-2 border-amber-300 pl-2 text-[12.5px] font-normal leading-relaxed text-neutral-700">{c.snippet}</span>
-          {onOpen && <button type="button" onClick={() => { setAt(null); onOpen(c); }} className="mt-2 flex items-center gap-1 text-[11.5px] font-medium text-brand hover:underline"><ExternalLink className="size-3" /> Open in source</button>}
+          {onOpen && <button type="button" onClick={() => { setAt(null); onOpen(c); }} className="mt-2 flex items-center gap-1 text-[11.5px] font-medium text-brand hover:underline"><ExternalLink className="size-3" /> {c.atlas ? "Open this conversation in Atlas" : "Open in source"}</button>}
         </span>, document.body)}
     </span>
   );
 }
 
 /** The answer. `streaming`: still being written (half-finished Markdown is tidied, a caret shows at the end). */
-export function RichMarkdown({ text, cites = [], onCite, streaming }: { text: string; cites?: CiteRef[]; onCite?: (c: CiteRef) => void; streaming?: boolean }) {
+/** A reference into Atlas written by the assistant (#atlas-thread-12, #atlas-project-3, #atlas-item-45): opens that
+ *  conversation, project, or the conversation at the words the item came from. */
+const ATLAS_REF = /^#atlas-(thread|project|item)-(\d+)$/;
+
+export function RichMarkdown({ text, cites = [], onCite, streaming, atlas }: { text: string; cites?: CiteRef[]; onCite?: (c: CiteRef) => void; streaming?: boolean;
+  atlas?: boolean }) {
   const by = new Map(cites.map((c) => [c.n, c]));
   return (
     <div className={cn("rich text-[15px] leading-[1.7] text-neutral-800", streaming && "rich-streaming")}>
@@ -156,6 +166,9 @@ export function RichMarkdown({ text, cites = [], onCite, streaming }: { text: st
           a: ({ href, children }) => {
             const m = /^#cite-(\d+)$/.exec(href ?? "");
             if (m) return <CiteChip n={Number(m[1])} c={by.get(Number(m[1]))} onOpen={onCite} />;
+            const ref = ATLAS_REF.exec(href ?? "");
+            if (ref) return <Link href={`/personal/atlas?${ref[1]}=${ref[2]}`} title={`Open this ${ref[1] === "thread" ? "conversation" : ref[1]} in Atlas`}
+              className="rounded-[5px] bg-blue-50 px-1 py-px font-medium text-blue-800 underline decoration-blue-300 underline-offset-2 hover:bg-blue-100 hover:decoration-blue-600">{children}</Link>;
             return <a href={href} target="_blank" rel="noreferrer noopener" className="font-medium text-brand underline decoration-brand/30 underline-offset-2 hover:decoration-brand">{children}</a>;
           },
           p: ({ children }) => <p className="my-3 first:mt-0 last:mb-0">{children}</p>,
@@ -179,7 +192,7 @@ export function RichMarkdown({ text, cites = [], onCite, streaming }: { text: st
             : <code className="rounded-md bg-neutral-100 px-1.5 py-0.5 font-mono text-[13px] text-rose-700">{children}</code>,
           input: ({ checked }) => <input type="checkbox" checked={!!checked} readOnly className="mr-2 size-3.5 translate-y-[2px] accent-ink" />,
         }}>
-        {prepare(text, !!streaming)}
+        {prepare(text, !!streaming, !!atlas)}
       </ReactMarkdown>
     </div>
   );
