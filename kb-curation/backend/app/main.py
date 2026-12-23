@@ -16,7 +16,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.orm import Session
 
-from . import activity_log, atlas, atlas_api, pk_studio, ai, assistant, categorize, cb_api, chat_test, support, chatbot_kb, docgen, gdocs, pipeline, publish, review, scope, servicenow, sn_api, personal, team, orbit_api, orbit_connect, work_api, work_team, signal_api, gate, signal_loop, notices, everything, voice, web_agent
+from . import activity_log, atlas, atlas_api, pk_studio, ai, assistant, categorize, cb_api, chat_test, support, chatbot_kb, docgen, gdocs, pipeline, publish, review, scope, servicenow, sn_api, sn_map, personal, team, orbit_api, orbit_connect, work_api, work_team, signal_api, gate, signal_loop, notices, everything, voice, web_agent
 from .config import DATA_DIR, EXTRA_ORIGINS, WEB_ORIGIN
 from .crawler import canon
 from .db import Base, SessionLocal, engine, get_db
@@ -137,6 +137,7 @@ async def lifespan(_: FastAPI):
     # Previous architecture, hidden for now: the website crawler and its schedule (it can call OpenAI on every run).
     # pipeline.start_background()
     servicenow.start_background()
+    sn_map.start_background()       # every Sunday: links newly published articles to the web pages that are their source
     chatbot_kb.start_background()   # watches the chatbot's Word document, when a link is configured
     personal.start_background()     # indexes Personal KB sources, and picks up any a restart interrupted
     atlas.start_background()        # Atlas: reads conversations a restart interrupted, and sessions that went quiet

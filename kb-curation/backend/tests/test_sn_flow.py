@@ -232,7 +232,7 @@ def test_ai_proposals_follow_states(env, monkeypatch):
     pages = iter([{"title": "R", "text": "fee $40", "hash": "h1", "final": "u"}, {"title": "R", "text": "fee $50", "hash": "h2", "final": "u"}])
     monkeypatch.setattr(sn, "_fetch", lambda url: next(pages)); monkeypatch.setattr(sn, "enqueue", lambda *a, **k: True)
     seen = {}
-    def fake(category, url, diff, page_text, articles, audit=False):
+    def fake(category, url, diff, page_text, articles, audit=False, **k):
         seen["ids"] = {a["id"] for a in articles}
         return [{"action": "update", "article_id": up.id, "title": "T", "content": "The fee is $50.", "reason": "fee"},
                 {"action": "remove", "article_id": rm.id, "title": "T", "content": "", "reason": "gone from page"},
@@ -385,7 +385,7 @@ def test_one_fetch_and_one_ai_call_per_url(env, monkeypatch):
     pages = iter([{"title": "P", "text": "v1", "hash": "h1", "final": "u"}, {"title": "P", "text": "v2", "hash": "h2", "final": "u"}])
     fetched, calls = [], []
     monkeypatch.setattr(sn, "_fetch", lambda url: fetched.append(url) or next(pages))
-    monkeypatch.setattr(sn.sn_ai, "reconcile", lambda c, u, d, t, articles, audit=False: calls.append([a["id"] for a in articles]) or [])
+    monkeypatch.setattr(sn.sn_ai, "reconcile", lambda c, u, d, t, articles, audit=False, **k: calls.append([a["id"] for a in articles]) or [])
     sn.check_link(l1.id); s.expire_all()
     assert len(fetched) == 1 and {s.get(SnLink, l.id).content_hash for l in (l1, l2)} == {"h1"}
     sn.check_link(l2.id); s.expire_all()
@@ -436,8 +436,8 @@ def test_due_links_ignores_schedule_hours(env, monkeypatch):
     sn.import_kb(s, bot, {"categories": CATS, "articles": []}, "import")
     monkeypatch.setattr(sn, "enqueue", lambda *a, **k: True)
     cats = s.query(SnCategory).order_by(SnCategory.id).all()
-    l1 = sn.add_link(s, bot, cats[0].id, "https://x.edu/p", "Pat"); sn.add_link(s, bot, cats[1].id, "https://x.edu/p", "Pat")
-    l3 = sn.add_link(s, bot, cats[0].id, "https://x.edu/q", "Pat")
+    l1 = sn.add_link(s, bot, cats[0].id, "https://www.depts.ttu.edu/x/p", "Pat"); sn.add_link(s, bot, cats[1].id, "https://www.depts.ttu.edu/x/p", "Pat")
+    l3 = sn.add_link(s, bot, cats[0].id, "https://www.depts.ttu.edu/x/q", "Pat")
     for l in s.query(SnLink): l.schedule_hours, l.next_run_at = None, now() - timedelta(minutes=1)
     s.commit()
     assert sorted(sn.due_links(s)) == sorted([l1.id, l3.id])
@@ -449,7 +449,7 @@ def test_check_link_schedules_next_slot(env, monkeypatch):
     sn.import_kb(s, bot, {"categories": CATS, "articles": []}, "import")
     monkeypatch.setattr(sn, "enqueue", lambda *a, **k: True)
     cat = s.query(SnCategory).order_by(SnCategory.id).first()
-    l = sn.add_link(s, bot, cat.id, "https://x.edu/p", "Pat")
+    l = sn.add_link(s, bot, cat.id, "https://www.depts.ttu.edu/x/p", "Pat")
     l.schedule_hours = None
     s.commit()
     monkeypatch.setattr(sn, "_fetch", lambda url: {"title": "P", "text": "v1", "hash": "h1", "final": url})
@@ -468,7 +468,7 @@ def test_start_background_schedules_unscheduled_links(env, monkeypatch):
     sn.import_kb(s, bot, {"categories": CATS, "articles": []}, "import")
     monkeypatch.setattr(sn, "enqueue", lambda *a, **k: True)
     cat = s.query(SnCategory).order_by(SnCategory.id).first()
-    l = sn.add_link(s, bot, cat.id, "https://x.edu/p", "Pat")
+    l = sn.add_link(s, bot, cat.id, "https://www.depts.ttu.edu/x/p", "Pat")
     l.schedule_hours, l.next_run_at, l.status = None, None, "ok"
     s.commit()
     monkeypatch.setattr(sn.threading, "Thread", lambda *a, **k: type("T", (), {"start": lambda self: None})())
@@ -483,7 +483,7 @@ def test_unexpected_failure_still_schedules_next_slot(env, monkeypatch):
     sn.import_kb(s, bot, {"categories": CATS, "articles": []}, "import")
     monkeypatch.setattr(sn, "enqueue", lambda *a, **k: True)
     cat = s.query(SnCategory).order_by(SnCategory.id).first()
-    l = sn.add_link(s, bot, cat.id, "https://x.edu/p", "Pat")
+    l = sn.add_link(s, bot, cat.id, "https://www.depts.ttu.edu/x/p", "Pat")
     l.next_run_at = now() - timedelta(minutes=1)
     s.commit()
     def broken(url): raise ValueError("bad page")             # not an HTTP or SnError: lands in the catch-all
@@ -499,7 +499,7 @@ def test_start_background_moves_old_intervals_onto_fixed_times(env, monkeypatch)
     sn.import_kb(s, bot, {"categories": CATS, "articles": []}, "import")
     monkeypatch.setattr(sn, "enqueue", lambda *a, **k: True)
     cat = s.query(SnCategory).order_by(SnCategory.id).first()
-    l = sn.add_link(s, bot, cat.id, "https://x.edu/p", "Pat")
+    l = sn.add_link(s, bot, cat.id, "https://www.depts.ttu.edu/x/p", "Pat")
     l.schedule_hours, l.next_run_at, l.status = 168, now() + timedelta(days=7), "ok"   # an old "every week" link
     s.commit()
     monkeypatch.setattr(sn.threading, "Thread", lambda *a, **k: type("T", (), {"start": lambda self: None})())

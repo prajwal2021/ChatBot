@@ -129,8 +129,10 @@ def write_new(category: str, url: str, page_text: str, topic: dict, existing: li
             "reason": (out.get("reason") or topic.get("why") or "").strip()[:1500]}
 
 
-def reconcile(category: str, url: str, diff: list[dict], page_text: str, articles: list[dict], audit: bool = False) -> list[dict]:
-    """Returns decisions: [{action: update|remove|new|none, article_id?, title, content?, reason}]."""
+def reconcile(category: str, url: str, diff: list[dict], page_text: str, articles: list[dict], audit: bool = False,
+              new_topics: bool = True) -> list[dict]:
+    """Returns decisions: [{action: update|remove|new|none, article_id?, title, content?, reason}].
+    new_topics=False: the page is only compared with these articles, and never proposes a new one."""
     change = page_text if audit else _diff_text(diff)
     if not change.strip():
         return []
@@ -151,7 +153,7 @@ def reconcile(category: str, url: str, diff: list[dict], page_text: str, article
             r["action"] = "none"
         out.append({**r, "article_id": a["id"], "title": r["title"] if r["action"] == "update" else a["title"],
                     "reason": r["reason"] or x.get("why", "")})
-    for t in tri["new_topics"]:
+    for t in tri["new_topics"] if new_topics else []:
         n = write_new(category, url, page_text, t, [a["title"] for a in articles])
         if n:
             out.append({"action": "new", **n})
