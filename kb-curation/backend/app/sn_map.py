@@ -239,7 +239,8 @@ ORIGINS = {"guide": "the guide for the same task", "cited": "cited in the articl
 
 def pages_for(article: SnArticle, reader: Reader, near: list[dict], guides: list[dict] | None = None,
               proper: dict[str, str] | None = None) -> dict:
-    """The pages one article should watch: {"links": [{url, how, why}], "looked_at": n, "note": ""}.
+    """The pages one article should watch: {"links": [{url, how, why}], "looked_at": n, "note": "", "seen": [...]}
+    (seen: every page that was read for it, and what was made of it, for the report).
     near: the closest site pages; guides: the help-center guides whose titles are closest to the article's;
     proper: {page_key: the address the help center lists a guide under}, used instead of a redirect's address."""
     title, content = text_of(article)
@@ -263,11 +264,14 @@ def pages_for(article: SnArticle, reader: Reader, near: list[dict], guides: list
     kept = [{"url": c["page"]["url"], "how": "same text", "score": 2 + c["share"],
              "why": f"{round(c['share'] * 100)}% of the article's sentences are on the page word for word."}
             for c in cands.values() if c["share"] >= VERBATIM]
-    ask = sorted((c for c in cands.values() if c["share"] < VERBATIM), key=lambda c: (-c["share"], list(ORIGINS).index(c["origin"])))[:JUDGED]
+    # the AI only judges TTU pages and help-center guides; any other site must hold the article's own text
+    ask = sorted((c for c in cands.values() if c["share"] < VERBATIM and (is_ttu(c["page"]["url"]) or GUIDE.search(c["page"]["url"]))),
+                 key=lambda c: (-c["share"], list(ORIGINS).index(c["origin"])))[:JUDGED]
     if ask and len(kept) < PER_ARTICLE:
         verdicts = judge(article, [c["page"] for c in ask])
         for i, c in enumerate(ask):
             v = verdicts.get(i)
+            c["match"] = v["match"] if v else "not judged"
             if v and v["match"] == "direct" and len(v["shared"]) >= 2:
                 kept.append({"url": c["page"]["url"], "how": ORIGINS[c["origin"]], "score": 1 + c["share"] + min(len(v["shared"]), 5) / 100,
                              "why": (v["why"] + " Shared: " + "; ".join(v["shared"])).strip()[:400]})
@@ -275,7 +279,9 @@ def pages_for(article: SnArticle, reader: Reader, near: list[dict], guides: list
     for k in kept:
         k["url"] = (proper or {}).get(page_key(k["url"]), k["url"])
     note = "" if kept else "No page is the source of this article's specific facts."
-    return {"links": [{k: v for k, v in x.items() if k != "score"} for x in kept[:PER_ARTICLE]], "looked_at": len(cands), "note": note}
+    seen = [{"url": c["page"]["url"], "from": c["origin"], "same_text": round(c["share"], 2), "match": c.get("match", "")} for c in cands.values()]
+    return {"links": [{k: v for k, v in x.items() if k != "score"} for x in kept[:PER_ARTICLE]], "looked_at": len(cands), "note": note,
+            "seen": seen}
 
 
 # ── a whole knowledge base ─────────────────────────────────────────────────────
@@ -395,6 +401,55 @@ def roots(db: Session) -> list[str]:
     return list(dict.fromkeys(s.url for s in db.scalars(select(Source).order_by(Source.id))))
 
 
+# ── a page that moved ──────────────────────────────────────────────────────────
+
+GONE = re.compile(r"HTTP (404|410)\b")
+
+
+def _same_title(a: str | None, b: str | None) -> bool:
+    return bool(_plain(a or "")) and _plain(a or "") == _plain(b or "")
+
+
+def follow_moved(db: Session, bot: Chatbot, reader: Reader, index: list[dict] | None = None, actor: str = ACTOR) -> int:
+    """Links whose page is gone (404 or 410) follow it to its new address: the help-center guide with the same title,
+    or else the page found again for the article the link is pinned to. What was last read from the old address is
+    kept, so the next check compares the new page with it and the AI proposes whatever the articles now need.
+    Returns how many links moved."""
+    dead = [l for l in db.scalars(select(SnLink).where(SnLink.chatbot_id == bot.id, SnLink.status == "error").order_by(SnLink.id))
+            if GONE.search(l.error or "")]
+    if not dead:
+        return 0
+    if index is None:
+        index = guide_index([l.url for l in db.scalars(select(SnLink).where(SnLink.chatbot_id == bot.id, SnLink.status == "ok").order_by(SnLink.id))])
+    proper = {page_key(g["url"]): g["url"] for g in index}
+    moved = 0
+    for link in dead:
+        target = next((g["url"] for g in index if _same_title(g["title"], link.title) and page_key(g["url"]) != page_key(link.url)), None)
+        if not target and link.article_id:
+            a = db.get(SnArticle, link.article_id)
+            if a is not None and a.status == "published":
+                found = pages_for(a, reader, [], nearest_guides([a], index).get(a.id, []), proper)["links"]
+                target = found[0]["url"] if found else None
+        page = reader.read(target) if target else None
+        new = canon(page["url"]) if page else None
+        if not new or page_key(new) == page_key(link.url) or not sn.public_address(new):
+            continue
+        new = proper.get(page_key(new), new)
+        other = next((o for o in db.scalars(select(SnLink).where(SnLink.category_id == link.category_id, SnLink.id != link.id))
+                      if page_key(o.url) == page_key(new)), None)
+        old_url = link.url
+        if other is not None:                             # the new address is already watched for this category
+            if other.article_id and other.article_id != link.article_id:
+                other.article_id = None                   # it now stands for both articles (a page is linked to a category once)
+            db.delete(link)
+        else:
+            link.url, link.status, link.error, link.next_run_at = new, "pending", None, now()
+        sn.record(db, bot.id, "link_moved", actor, f"The page {old_url} is gone; its link now follows {new}")
+        moved += 1
+    db.commit()
+    return moved
+
+
 # ── by itself, once a week ─────────────────────────────────────────────────────
 
 TRIED = Path(DATA_DIR) / "link-mapping-tried.json"     # {article id: its updated_at when no source page was found for it}
@@ -410,13 +465,15 @@ def _tried() -> dict[str, str]:
 
 def run_all(db: Session, actor: str = ACTOR) -> dict:
     """Map every knowledge base's uncovered articles and add the links. An article that found no page is remembered,
-    and looked at again only after it changes. Returns {kb key: {"looked_at", "linked", "added"}}."""
+    and looked at again only after it changes. Links whose page moved follow it first.
+    Returns {kb key: {"looked_at", "linked", "added"}}."""
     tried = _tried()
     site = site_pages(roots(db))
     reader = Reader()
     reader.seed(site)
     out: dict[str, dict] = {}
     for bot in list(db.scalars(select(Chatbot).order_by(Chatbot.id))):
+        moved = follow_moved(db, bot, reader)
         stamp = {a.id: a.updated_at.isoformat() for a in uncovered(db, bot)}
         rows = plan(db, bot, site, reader, skip={i for i, at in stamp.items() if tried.get(str(i)) == at})
         added = apply(db, bot, rows, actor)
@@ -425,7 +482,7 @@ def run_all(db: Session, actor: str = ACTOR) -> dict:
                 tried.pop(str(r["article_id"]), None)
             elif not r["note"].startswith("The AI could not"):     # a failed AI call is tried again next time
                 tried[str(r["article_id"])] = stamp[r["article_id"]]
-        out[bot.key] = {"looked_at": len(rows), "linked": sum(1 for r in rows if r["links"]), "added": added}
+        out[bot.key] = {"looked_at": len(rows), "linked": sum(1 for r in rows if r["links"]), "added": added, **({"moved": moved} if moved else {})}
     try:
         TRIED.parent.mkdir(parents=True, exist_ok=True)
         TRIED.write_text(json.dumps(tried))

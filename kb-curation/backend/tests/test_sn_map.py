@@ -108,6 +108,7 @@ def test_plan_links_only_real_sources(mapped):
     # the blog the article also cites shares no facts and is not linked
     assert [x["url"] for x in rows[curve.id]["links"]] == ["https://community.instructure.com/en/kb/articles/1-curve/"]
     assert rows[curve.id]["links"][0]["how"] == "same text"
+    assert {(x["url"], x["match"]) for x in rows[curve.id]["seen"]} >= {("https://example.org/blog/", "")}      # another site: never put to the AI
     # nothing public to compare an internal how-to with: left alone, with the reason
     assert rows[internal.id]["links"] == [] and rows[internal.id]["note"]
 
@@ -322,3 +323,33 @@ def test_next_weekly_run():
     assert sn_map.next_run(utc(2026, 12, 23, 3, 0)) == utc(2026, 12, 27, 8, 0)      # a Tuesday night -> Sunday 2:00 CST
     assert sn_map.next_run(utc(2026, 12, 27, 7, 59)) == utc(2026, 12, 27, 8, 0)     # Sunday 1:59 CST -> the same morning
     assert sn_map.next_run(utc(2026, 12, 27, 8, 0)) == utc(2027, 1, 3, 8, 0)        # on the slot -> next week
+
+
+@needs_db
+def test_link_follows_a_guide_that_moved(mapped, monkeypatch):
+    """A guide that answers 410 Gone and is listed again under a new address: the link follows it and keeps what it last
+    read, so the next check sees the difference between the old page and the new one and hands it to the AI."""
+    from app.models import SnLink
+    s, bot, sn, sn_map, art, cat, site, reader, asked = mapped
+    a = art("Canvas - Manage rubrics in a course", "Open Rubrics from Course Navigation and manage each rubric there.")
+    old = "https://community.instructure.com/en/instructure/kb/articles/661099-how-do-i-manage-rubrics-in-a-course/"
+    new = "https://community.instructure.com/en/instructure/kb/articles/661106-how-do-i-manage-rubrics-in-a-course/"
+    link = sn.add_link(s, bot, cat.id, old, "Link setup", article_id=a.id)
+    link.title, link.text, link.content_hash, link.status, link.error = "How do I manage rubrics in a course?", "The old rubrics page.", "h-old", "error", "The page answered HTTP 410"
+    down = sn.add_link(s, bot, cat.id, "https://www.depts.ttu.edu/k12/busy/", "Pat")            # only unreachable for now: left alone
+    down.status, down.error = "error", "The page answered HTTP 503"
+    s.commit()
+    index = [{"url": new, "title": "How do I manage rubrics in a course?"}, {"url": old, "title": "How do I manage rubrics in a course?"}]
+    reader.pages[new] = {"url": new, "title": "How do I manage rubrics in a course?", "text": "The enhanced rubrics page. " * 10}
+    assert sn_map.follow_moved(s, bot, reader, index) == 1
+    s.expire_all()
+    link = s.get(SnLink, link.id)
+    assert (link.url, link.status, link.error, link.article_id) == (new, "pending", None, a.id)
+    assert (link.text, link.content_hash) == ("The old rubrics page.", "h-old") and link.next_run_at is not None
+    assert s.get(SnLink, down.id).url == "https://www.depts.ttu.edu/k12/busy/"
+    seen = []
+    monkeypatch.setattr(sn, "_fetch", lambda u: {"title": "How do I manage rubrics in a course?", "text": "The enhanced rubrics page.", "hash": "h-new", "final": u})
+    monkeypatch.setattr(sn.sn_ai, "reconcile", lambda c, u, d, t, articles, audit=False, new_topics=True: seen.append((u, [x["id"] for x in articles], d)) or [])
+    sn.check_link(link.id)
+    assert seen and seen[0][0] == new and seen[0][1] == [a.id] and any(x["t"] == "+" for x in seen[0][2])     # the move is read as a change
+    assert sn_map.follow_moved(s, bot, reader, index) == 0
