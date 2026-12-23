@@ -1,7 +1,9 @@
 """One search over the whole platform, and the same reach for the assistants.
 
 Each part had its own search box: articles, Worklog, the support site, Personal KB. Here one question looks through
-KB articles, Signal topics, visitor comments and requests, and Worklog, always limited to what the person may open.
+KB articles, Signal topics, visitor comments and requests, Worklog, the person's own Personal KB files and notes, their
+Atlas (what was decided and is open in their Claude conversations), and the products that are apps of their own
+(search_sources), always limited to what the person may open.
 The Personal KB / Team KB assistant and Orbit's assistant (and so Claude over the connector) use the same functions,
 so they can answer "what does the KB say about refunds" or "is anyone working on the SAT gap" as well."""
 from __future__ import annotations
@@ -12,10 +14,11 @@ from fastapi import APIRouter, Depends
 from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import Session
 
-from . import servicenow as sn, support
+from . import search_sources, servicenow as sn, support
 from . import work_core as core
+from . import atlas_models  # noqa: F401  the Atlas tables, known wherever this search runs
 from .db import get_db
-from .models import Chatbot, SnArticle, SnCategory, SpFeedback, User
+from .models import Chatbot, PkChunk, PkProject, PkSource, SnArticle, SnCategory, SpFeedback, User
 from .signal_models import SignalItem, SignalTopic
 from .users import allowed_cats, article_in, can_work, current_user, fits
 
@@ -51,9 +54,10 @@ def _kbs(db: Session, user: User) -> list[tuple[Chatbot, set[int] | None]]:
 
 
 def search(db: Session, user: User, q: str, limit: int = PER_KIND, kinds: set[str] | None = None) -> dict:
-    """{articles, topics, visitors, work}: each a list of {title, text, href, kb?, meta}."""
+    """{articles, topics, visitors, work, personal, atlas, products}: each a list of {title, text, href, kb?, meta}.
+    A hit in products has "external": its link leaves KB Curation for that product."""
     terms = _terms(q)
-    out: dict[str, list[dict]] = {"articles": [], "topics": [], "visitors": [], "work": []}
+    out: dict[str, list[dict]] = {"articles": [], "topics": [], "visitors": [], "work": [], "personal": [], "atlas": [], "products": []}
     if not terms:
         return out
     want = lambda k: kinds is None or k in kinds  # noqa: E731
@@ -98,13 +102,31 @@ def search(db: Session, user: User, q: str, limit: int = PER_KIND, kinds: set[st
                 href = "/work"
             out["work"].append({"id": h["id"], "title": h["title"], "text": (h.get("text") or "")[:220], "href": href, "meta": h["type"]})
         out["work"] = out["work"][:limit]
+    if (want("personal") or want("atlas")) and (user.is_admin or user.personal_kb):
+        from . import atlas, personal as pk                    # they import this module's users of search
+        if want("personal"):
+            mine = pk.my_project_ids(db, user)
+            named = _all(terms, PkSource.title, func.coalesce(PkSource.filename, ""))
+            said = PkSource.id.in_(select(PkChunk.source_id).where(PkChunk.project_id.in_(mine), _all(terms, PkChunk.text)))
+            for s, project in db.execute(select(PkSource, PkProject.name).join(PkProject, PkProject.id == PkSource.project_id)
+                                         .where(PkSource.project_id.in_(mine), or_(named, said)).order_by(named.desc(), PkSource.updated_at.desc()).limit(limit)):
+                body = db.scalar(select(PkChunk.text).where(PkChunk.source_id == s.id, _all(terms, PkChunk.text)).order_by(PkChunk.position).limit(1))
+                out["personal"].append({"id": s.id, "title": s.title, "text": _snippet(body or s.text, terms), "href": f"/personal/{s.project_id}?source={s.id}",
+                                        "kb": project, "meta": "note" if s.kind == "note" else "file"})
+        if want("atlas"):
+            for i, t in atlas.find_items(db, user, q, None, limit):
+                out["atlas"].append({"id": i.id, "title": i.text, "text": f"From the conversation “{t.title}”" + (f": {i.quote}" if i.quote else ""),
+                                     "href": f"/personal/atlas?item={i.id}", "meta": f"{i.kind}{' · ' + i.status if i.status else ''}"})
+    if want("products"):
+        out["products"] = search_sources.search(user, q, limit)
     return out
 
 
 def as_text(found: dict) -> str:
     """Search results as lines an assistant can read."""
     labels = {"articles": "KB articles", "topics": "Signal topics (questions the assistants couldn't answer)",
-              "visitors": "Visitor comments and requests", "work": "Worklog"}
+              "visitors": "Visitor comments and requests", "work": "Worklog", "personal": "Their Personal KB files and notes",
+              "atlas": "Their Atlas (decided and open in their Claude conversations)", "products": "Other TTU Online products"}
     parts = []
     for kind, rows in found.items():
         if rows:

@@ -1,27 +1,30 @@
 "use client";
-import { ArrowLeft, BookOpenCheck, ClipboardList, FileText, MessagesSquare, Radar, Search } from "lucide-react";
+import { ArrowLeft, ArrowUpRight, BookOpenCheck, ClipboardList, FileText, LayoutGrid, Lock, MessagesSquare, Radar, Search, Waypoints } from "lucide-react";
 import Link from "next/link";
-import { useRouter, useSearchParams } from "next/navigation";
+import { useSearchParams } from "next/navigation";
 import { Suspense, useState, type ReactNode } from "react";
 import { useApi } from "@/lib/api";
 import { ErrorNote, Loading } from "@/components/ui";
 
-type Hit = { id: number; title: string; text: string; href: string; kb?: string; meta: string };
-type Found = { q: string; total: number; articles: Hit[]; topics: Hit[]; visitors: Hit[]; work: Hit[] };
+type Hit = { id: number | string; title: string; text: string; href: string; kb?: string; meta: string; external?: boolean };
+type Found = { q: string; total: number; articles: Hit[]; topics: Hit[]; visitors: Hit[]; work: Hit[]; personal: Hit[]; atlas: Hit[]; products: Hit[] };
 const GROUPS: { key: keyof Omit<Found, "q" | "total">; label: string; icon: ReactNode }[] = [
   { key: "articles", label: "Articles", icon: <FileText className="size-4" /> },
   { key: "topics", label: "Signal topics", icon: <Radar className="size-4" /> },
   { key: "visitors", label: "Visitor comments and requests", icon: <MessagesSquare className="size-4" /> },
   { key: "work", label: "Worklog", icon: <ClipboardList className="size-4" /> },
+  { key: "personal", label: "Your Personal KB", icon: <Lock className="size-4" /> },
+  { key: "atlas", label: "Your Atlas", icon: <Waypoints className="size-4" /> },
+  { key: "products", label: "Other products", icon: <LayoutGrid className="size-4" /> },
 ];
 
-/** One search over everything the person may open: articles, Signal topics, what visitors sent, Worklog. */
+/** One search over everything the person may open: articles, Signal topics, what visitors sent, Worklog, their own
+ *  Personal KB and Atlas, and the products that are apps of their own (those open in a new tab). */
 export default function SearchPage() {
   return <Suspense fallback={<Loading />}><Inner /></Suspense>;
 }
 
 function Inner() {
-  const router = useRouter();
   const params = useSearchParams();
   const q = params.get("q") ?? "";
   const back = params.get("from") || "/";
@@ -41,10 +44,11 @@ function Inner() {
         </div>
       </header>
       <main className="mx-auto max-w-3xl px-6 py-8">
-        <form className="relative" onSubmit={(e) => { e.preventDefault(); router.replace(`/search?q=${encodeURIComponent(text.trim())}${params.get("from") ? `&from=${encodeURIComponent(back)}` : ""}`); }}>
+        <form className="relative" onSubmit={(e) => { e.preventDefault(); // straight to the address bar (useSearchParams follows it): router.replace stops answering once the page was loaded with a query
+          window.history.replaceState(null, "", `${window.location.pathname}?q=${encodeURIComponent(text.trim())}${params.get("from") ? `&from=${encodeURIComponent(back)}` : ""}`); }}>
           <Search className="pointer-events-none absolute left-3.5 top-1/2 size-4 -translate-y-1/2 text-muted" />
           <input autoFocus value={text} onChange={(e) => setText(e.target.value)} aria-label="Search everything"
-            placeholder="Search articles, Signal topics, visitor requests and Worklog"
+            placeholder="Search articles, Signal, Worklog, your files and notes, Atlas and other products"
             className="h-11 w-full rounded-xl border border-line bg-white pl-10 pr-4 text-[15px] outline-none focus:border-neutral-400" />
         </form>
         {found.error && <ErrorNote>{found.error}</ErrorNote>}
@@ -55,15 +59,18 @@ function Inner() {
             <section key={g.key} className="mt-7">
               <h2 className="mb-2 flex items-center gap-2 text-[13px] font-semibold text-neutral-700">{g.icon} {g.label} <span className="font-normal text-muted">{d[g.key].length}</span></h2>
               <div className="divide-y divide-line overflow-hidden rounded-xl border border-line bg-white">
-                {d[g.key].map((h) => (
-                  <Link key={`${g.key}-${h.id}`} href={h.href} className="block px-4 py-3 hover:bg-subtle">
+                {d[g.key].map((h) => {
+                  const body = (<>
                     <div className="flex items-baseline gap-2">
                       <span className="min-w-0 flex-1 truncate text-sm font-medium text-ink">{h.title}</span>
-                      <span className="shrink-0 text-xs text-muted">{[h.kb, h.meta].filter(Boolean).join(" · ")}</span>
+                      <span className="flex shrink-0 items-center gap-1 text-xs text-muted">{[h.kb, h.meta].filter(Boolean).join(" · ")}{h.external && <ArrowUpRight className="size-3" />}</span>
                     </div>
                     {h.text && <p className="mt-0.5 line-clamp-2 text-[13px] text-neutral-600">{h.text}</p>}
-                  </Link>
-                ))}
+                  </>);
+                  // another product: its address is outside this app, so a plain link in a new tab
+                  return h.external ? <a key={`${g.key}-${h.id}`} href={h.href} target="_blank" rel="noreferrer noopener" className="block px-4 py-3 hover:bg-subtle">{body}</a>
+                    : <Link key={`${g.key}-${h.id}`} href={h.href} className="block px-4 py-3 hover:bg-subtle">{body}</Link>;
+                })}
               </div>
             </section>
           ))}

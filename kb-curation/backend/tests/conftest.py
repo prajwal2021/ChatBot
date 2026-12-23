@@ -17,6 +17,7 @@ def env(monkeypatch):
     from sqlalchemy.orm import sessionmaker
 
     from app import activity_log, db as dbmod, servicenow as sn  # noqa: F401  activity_log: its table is created too
+    from app import atlas_models, gate_models  # noqa: F401  so are theirs, whichever test runs first
     from app.db import Base
     from app.models import Chatbot
 
