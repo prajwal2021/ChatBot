@@ -1,6 +1,6 @@
 "use client";
 import { NoticeBell } from "@/components/notices";
-import { ArrowLeft, BookOpenCheck, CalendarClock, ChevronDown, FolderKanban, Inbox, KeyRound, LayoutList, ListTodo, LogOut, MessageCircle, Orbit, Plus, Search } from "lucide-react";
+import { ArrowLeft, BookOpenCheck, CalendarClock, ChevronDown, FolderKanban, Inbox, KeyRound, LayoutList, ListTodo, LogOut, MessageCircle, Orbit, Plus, Search, UsersRound } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
@@ -100,6 +100,7 @@ function Inner({ children }: { children: ReactNode }) {
               {item("/work/my", "My work", ListTodo)}
               {item("/work/issues", "Issues", LayoutList)}
               {item("/work/timesheet", "Timesheet", CalendarClock)}
+              {item("/work/team", "Team", UsersRound)}
               {item("/work/projects", "Projects", FolderKanban, { exact: true })}
             </div>
             {!!live.length && (

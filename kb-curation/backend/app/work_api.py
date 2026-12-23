@@ -150,6 +150,8 @@ class IssueIn(BaseModel):
     parent_id: int | None = None
     depends_on: list[int] = []
     due: date | None = None
+    reviewer_id: int | None = None
+    requested_by: int | None = None
 
 
 class IssueEdit(BaseModel):
@@ -167,9 +169,11 @@ class IssueEdit(BaseModel):
     parent_id: int | None = None
     depends_on: list[int] | None = None
     due: date | None = None
+    reviewer_id: int | None = None
+    requested_by: int | None = None
 
 
-NULLABLE = ("assignee_id", "points", "estimate_minutes", "sprint_id", "epic_id", "parent_id", "due")
+NULLABLE = ("assignee_id", "points", "estimate_minutes", "sprint_id", "epic_id", "parent_id", "due", "reviewer_id", "requested_by")
 
 
 @router.post("/projects/{pid}/issues")

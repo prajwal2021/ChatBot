@@ -42,8 +42,14 @@ class Ctx:
 
 # ── who sees what ─────────────────────────────────────────────────────────────
 
+RUNS_THE_WORK = ("director", "scrum")        # org roles that see and manage every project: they hand the work out
+
+
 def visible_ids(user: User):
-    """SQL: ids of the projects this person is in (as lead or member). Nobody sees any other project."""
+    """SQL: ids of the projects this person is in (as lead or member). Nobody sees any other project, except the director
+    and the scrum lead, who see them all."""
+    if user.org_role in RUNS_THE_WORK:
+        return select(WorkProject.id)
     member = select(WorkMember.project_id).where(WorkMember.user_id == user.id)
     return select(WorkProject.id).where(or_(WorkProject.owner_id == user.id, WorkProject.id.in_(member)))
 
@@ -52,7 +58,8 @@ def role(db: Session, user: User, p: WorkProject) -> str | None:
     """lead | admin | editor | viewer | None."""
     if p.owner_id == user.id:
         return "lead"
-    return db.scalar(select(WorkMember.role).where(WorkMember.project_id == p.id, WorkMember.user_id == user.id))
+    r = db.scalar(select(WorkMember.role).where(WorkMember.project_id == p.id, WorkMember.user_id == user.id))
+    return "admin" if user.org_role in RUNS_THE_WORK else r
 
 
 def allowed(r: str | None, need: str) -> bool:
@@ -256,7 +263,7 @@ def members(db: Session, p: WorkProject) -> list[tuple[int, str]]:
 
 
 ISSUE_FIELDS = ("title", "description", "type", "status", "priority", "assignee_id", "labels", "points", "estimate_minutes",
-                "sprint_id", "epic_id", "parent_id", "depends_on", "due", "rank")
+                "sprint_id", "epic_id", "parent_id", "depends_on", "due", "rank", "reviewer_id", "requested_by")
 
 
 def _clean(db: Session, ctx: Ctx, p: WorkProject, fields: dict, it: WorkIssue | None = None) -> dict:
@@ -288,6 +295,8 @@ def _clean(db: Session, ctx: Ctx, p: WorkProject, fields: dict, it: WorkIssue | 
             v = float(v)
         if k in ("title", "description") and isinstance(v, str):
             v = v.strip()
+        if k in ("reviewer_id", "requested_by") and v is not None and not db.get(User, int(v)):
+            raise HTTPException(400, "No such person.")
         if k == "assignee_id" and v is not None:
             u = db.get(User, int(v))
             if not u:
@@ -354,6 +363,14 @@ def edit_issue(db: Session, ctx: Ctx, it: WorkIssue, **fields) -> bool:
     record(db, ctx, "issue_edited", p.id, before, after, issue_id=it.id)
     if after.get("assignee_id"):
         _tell(db, ctx, p, it, [it.assignee_id], "assigned", f"{ctx.actor} assigned you {p.key}-{it.number}: {it.title}")
+    if after.get("status") == "review":                      # work goes to the person's lead to check, unless someone was named
+        if it.reviewer_id is None and it.assignee_id:
+            lead = db.scalar(select(User.manager_id).where(User.id == it.assignee_id))
+            if lead and lead != it.assignee_id:
+                it.reviewer_id = lead
+        _tell(db, ctx, p, it, [it.reviewer_id], "review", f"{p.key}-{it.number} is ready for your review: {it.title}")
+    if after.get("reviewer_id") and it.status == "review" and "status" not in after:
+        _tell(db, ctx, p, it, [it.reviewer_id], "review", f"{p.key}-{it.number} is ready for your review: {it.title}")
     if "status" in after and CATEGORY[it.status] == "done":
         _tell(db, ctx, p, it, [it.reporter_id], "done", f"{p.key}-{it.number} is done: {it.title}")
     return True
@@ -565,6 +582,8 @@ def issue_dict(it: WorkIssue, keys: dict[int, str], names: dict[int, str]) -> di
             "reporter_id": it.reporter_id, "reporter": names.get(it.reporter_id) if it.reporter_id else None, "labels": it.labels or [],
             "points": it.points, "estimate_minutes": it.estimate_minutes, "sprint_id": it.sprint_id, "epic_id": it.epic_id,
             "parent_id": it.parent_id, "depends_on": it.depends_on or [], "due": it.due.isoformat() if it.due else None, "rank": it.rank,
+            "reviewer_id": it.reviewer_id, "reviewer": names.get(it.reviewer_id) if it.reviewer_id else None,
+            "requested_by": it.requested_by, "requester": names.get(it.requested_by) if it.requested_by else None,
             "created_by": it.created_by, "session_id": it.session_id, "created_at": it.created_at, "updated_at": it.updated_at, "done_at": it.done_at}
 
 

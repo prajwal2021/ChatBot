@@ -260,13 +260,15 @@ def t_team(db, ctx, a):
     vis = core.visible_ids(ctx.user)
     rows = db.scalars(select(WorkIssue).where(WorkIssue.project_id.in_(vis), WorkIssue.status.in_(("doing", "review", "blocked")),
                                               WorkIssue.assignee_id.is_not(None)).order_by(WorkIssue.assignee_id, WorkIssue.updated_at.desc())).all()
+    from . import work_team
+    org = work_team.org_text(db)
     if not rows:
-        return "Nobody has anything in progress in the projects you share."
+        return (org + "\n\n" if org else "") + "Nobody has anything in progress in the projects you share."
     keys = core.keys_of(db, {i.project_id for i in rows})
     by: dict[int, list[str]] = {}
     for i in rows:
         by.setdefault(i.assignee_id, []).append(_line(i, keys[i.project_id], names))
-    return "\n\n".join(f"## {names.get(u, '')}\n" + "\n".join(ls[:12]) for u, ls in by.items())
+    return (org + "\n\n" if org else "") + "\n\n".join(f"## {names.get(u, '')}\n" + "\n".join(ls[:12]) for u, ls in by.items())
 
 
 def t_memory(db, ctx, a):
@@ -414,7 +416,8 @@ TOOLS: list[Tool] = [
          {"query": {"type": "string"}}, ["query"], t_search),
     Tool("orbit_sprint", "The active sprint of a project: dates, goal, progress and its issues.", {"project": PROJECT}, ["project"], t_sprint),
     Tool("orbit_suggest_next", "What to work on next: blocked, overdue, due soon, in review, stale or urgent issues, and what others wait on.", {}, [], t_suggest),
-    Tool("orbit_team", "What teammates have in progress, in review or blocked, in the projects you share; or one person's open issues.",
+    Tool("orbit_team", "The team (who does what and who reports to whom) and what teammates have in progress, in review or blocked, in the projects "
+         "you share; or one person's open issues. Use it to decide who a task goes to and who reviews it.",
          {"person": PERSON}, [], t_team),
     Tool("orbit_memory", "A Markdown brief of your work (or one project) to keep as context or memory.", {"project": PROJECT}, [], t_memory),
     Tool("orbit_log_work", "Record what was done, decided, found or planned, in plain words. Orbit files it in the right project: updates or "

@@ -111,3 +111,53 @@ def test_comments_time_subtasks_and_undo(wl):
 def test_parse_duration():
     from app.work_core import parse_duration
     assert [parse_duration(x) for x in ("90m", "1h 30m", "1.5h", "2d", 45, "30")] == [90, 90, 90, 960, 45, 30]
+
+
+def test_the_team_reviews_go_to_the_lead_and_requests_wait_in_the_intake(wl):
+    """Titles and reporting lines; work In review goes to the assignee's manager; the scrum lead sees every project and
+    hands out what nobody owns; people can be on the team before they have a sign-in."""
+    from app import work_team
+    from app.models import User
+    from app.users import verify_password
+
+    c, s, ana, ben, cy, who = wl                      # ana: the lead developer; ben: reports to her; cy: outside the team
+    ana.is_admin = True
+    s.commit()
+    T = "/api/work/team"
+    kasey = c.post(f"{T}/people", json={"name": "Kasey", "title": "Director", "org_role": "director"}).json()
+    anna = c.post(f"{T}/people", json={"name": "Anna", "title": "Scrum", "org_role": "scrum", "manager_id": kasey["id"]}).json()
+    assert anna["has_login"] is False and not verify_password("!", s.get(User, anna["id"]).password_hash)
+    assert c.post(f"{T}/people", json={"name": "anna"}).status_code == 400                     # already there
+    c.put(f"{T}/{ana.id}", json={"title": "Developer", "org_role": "lead", "manager_id": anna["id"], "also_reports_to": [kasey["id"]]})
+    assert c.put(f"{T}/{ben.id}", json={"title": "GA Dev", "org_role": "member", "manager_id": ana.id}).json()["manager_id"] == ana.id
+    assert c.put(f"{T}/{kasey['id']}", json={"manager_id": ben.id}).status_code == 400          # a circle
+    assert c.put(f"{T}/{ben.id}", json={"org_role": "boss"}).status_code == 400
+
+    p = c.post("/api/work/projects", json={"name": "Chatbots"}).json()
+    one = c.post(f"/api/work/projects/{p['id']}/issues", json={"title": "Test the handoff", "assignee_id": ben.id}).json()
+    ask = c.post(f"{T}/requests", json={"project_id": p["id"], "title": "Add Spanish answers", "requested_by": kasey["id"]}).json()
+    assert ask["assignee_id"] is None and ask["requester"] == "Kasey" and ask["labels"] == ["request"]
+
+    who["user"] = ben                                 # ben finishes: it goes to his lead to review
+    assert c.patch(f"/api/work/issues/{one['id']}", json={"status": "review"}).json()["reviewer"] == "Ana Lopez"
+    t = c.get(T).json()
+    assert t["can_arrange"] is False and t["intake"] == [] and t["review"] == [] and t["others"] == []
+    assert c.put(f"{T}/{ben.id}", json={"title": "Boss"}).status_code == 403 and c.post(f"{T}/people", json={"name": "Zed"}).status_code == 403
+    who["user"] = ana
+    t = c.get(T).json()
+    assert [i["key"] for i in t["review"]] == [one["key"]] and t["reports"] == [ben.id]
+    me = next(x for x in t["people"] if x["id"] == ben.id)
+    assert me["title"] == "GA Dev" and me["counts"] == {"review": 1} and [i["key"] for i in me["doing"]] == [one["key"]]
+    assert {x["name"] for x in t["people"]} == {"Ana Lopez", "Anna", "Ben", "Kasey"} and [x["name"] for x in t["others"]] == ["Cy"]
+    assert any(n.kind == "review" for n in s.scalars(__import__("sqlalchemy").select(__import__("app.notice_models", fromlist=["Notice"]).Notice)))
+
+    who["user"] = s.get(User, anna["id"])             # the scrum lead is in no project, and still sees and hands out the work
+    t = c.get(T).json()
+    assert t["can_arrange"] is True and [i["key"] for i in t["intake"]] == [ask["key"]] and t["reports"] == [ana.id]
+    assert c.patch(f"/api/work/issues/{ask['id']}", json={"assignee_id": ben.id}).json()["assignee"] == "Ben"
+    assert c.get(T).json()["intake"] == []
+    who["user"] = cy                                  # someone outside the team and the project sees the chart, and none of the work
+    t = c.get(T).json()
+    assert all(x["counts"] == {} and x["doing"] == [] for x in t["people"]) and c.get(f"/api/work/issues/{one['key']}").status_code == 404
+    org = work_team.org_text(s)
+    assert "- Ana Lopez: Developer (lead), reports to Anna and Kasey" in org and "- Ben: GA Dev (member), reports to Ana Lopez" in org
