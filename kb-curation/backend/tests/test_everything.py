@@ -84,3 +84,70 @@ def test_the_assistants_reach_the_platform(world):
     assert not failed and "Refund policy" in out and "Laptop loans" not in out and short == "2 results across the platform"
     out, short, failed = turn.run("read_article", {"article": str(refund.id)})
     assert not failed and "within 30 days" in out and short.startswith("KB0001")
+
+
+def test_search_reaches_personal_kb_atlas_and_the_other_products(world, monkeypatch):
+    """Your own files and notes, what your Claude conversations decided, and the products that are apps of their own:
+    public ones for everyone, the rest for admins only; a product that is down is left out."""
+    from app import everything, search_sources
+    from app.atlas_models import AtlasItem, AtlasThread
+    from app.models import PkChunk, PkProject, PkSource, User
+
+    c, s, admin, who = world[0], world[1], world[2], world[6]
+    lee = User(name="Lee", password_hash="x", personal_kb=True)
+    s.add(lee)
+    s.flush()
+    mine, theirs = PkProject(owner_id=admin.id, name="Handbook"), PkProject(owner_id=lee.id, name="Lee's")
+    s.add_all([mine, theirs])
+    s.flush()
+    note = PkSource(project_id=mine.id, user_id=admin.id, kind="note", title="Leave policy", text="x", status="ready", chunks=1)
+    other = PkSource(project_id=theirs.id, user_id=lee.id, kind="note", title="Leave notes of Lee", text="x", status="ready", chunks=1)
+    s.add_all([note, other])
+    s.flush()
+    s.add(PkChunk(source_id=note.id, project_id=mine.id, user_id=admin.id, position=0, text="Staff get twelve days of nursing leave each year."))
+    t = AtlasThread(user_id=admin.id, origin="paste", external_id="a", title="HR chat", text="we give nursing leave", summary="Leave.", status="ready")
+    s.add(t)
+    s.flush()
+    item = AtlasItem(user_id=admin.id, thread_id=t.id, kind="decision", text="Nursing leave stays at twelve days.", status="active", quote="we give nursing leave")
+    s.add(item)
+    s.commit()
+
+    asked = []
+
+    def get(url, params, token=""):
+        asked.append((url, params, token))
+        if "occupations" in url:
+            return {"occupations": [{"soc_code": "29-1141", "title": "Registered Nurses", "employment_2024": 251840.0, "employment_2034": 290000.0,
+                                     "percent_change": 15.2, "median_annual_wage": 90010.0, "education": "Bachelor's degree"}]}
+        if "hard-skills" in url:
+            return {"items": [{"name": "Nursing care", "share_in_demand": 0.04, "members": ["Patient care"]}]}
+        if "rfi" in url:
+            return {"results": [{"title": "Nursing program inquiry", "text": "Asked about the RN to BSN track", "href": "/rfi/responses/7", "meta": "response"},
+                                {"title": "Bad link", "href": "javascript:alert(1)"}]}
+        raise RuntimeError("down")
+    monkeypatch.setattr(search_sources, "_get", get)
+    monkeypatch.setenv("KB_SKILLS_API_URL", "https://skills.test/")
+    monkeypatch.setenv("KB_SEARCH_SOURCES", '[{"key": "rfi", "label": "RFI", "url": "https://x.test/rfi/search", "token": "t0k"},'
+                                             ' {"key": "compass", "label": "Compass", "url": "https://x.test/compass/search"}]')
+
+    who["user"] = admin
+    d = c.get("/api/search", params={"q": "nursing leave"}).json()
+    assert [(h["title"], h["kb"], h["href"]) for h in d["personal"]] == [("Leave policy", "Handbook", f"/personal/{mine.id}?source={note.id}")]
+    assert "twelve days of nursing leave" in d["personal"][0]["text"]
+    assert [(h["title"], h["href"], h["meta"]) for h in d["atlas"]] == [("Nursing leave stays at twelve days.", f"/personal/atlas?item={item.id}", "decision · active")]
+    d = c.get("/api/search", params={"q": "nurse"}).json()
+    got = {(h["kb"], h["title"], h["meta"]) for h in d["products"]}
+    assert got == {("Texas Skills & Pathfinder", "Registered Nurses", "occupation"), ("Texas Skills & Pathfinder", "Nursing care", "skill"),
+                   ("RFI", "Nursing program inquiry", "response")}                               # Compass was down; the bad link was dropped
+    assert all(h["external"] for h in d["products"]) and "251,840 Texas jobs in 2024" in d["products"][0]["text"]
+    assert ("https://x.test/rfi/search", {"q": "nurse", "limit": 8}, "t0k") in asked
+    assert "Other TTU Online products:" in everything.as_text(everything.search(s, admin, "nurse"))
+
+    who["user"] = lee                                  # not an admin: public data only, and only her own files
+    d = c.get("/api/search", params={"q": "nurse"}).json()
+    assert {h["kb"] for h in d["products"]} == {"Texas Skills & Pathfinder"}
+    d = c.get("/api/search", params={"q": "leave"}).json()
+    assert [h["title"] for h in d["personal"]] == ["Leave notes of Lee"] and d["atlas"] == []
+    monkeypatch.delenv("KB_SKILLS_API_URL")
+    monkeypatch.delenv("KB_SEARCH_SOURCES")
+    assert c.get("/api/search", params={"q": "nurse"}).json()["products"] == []

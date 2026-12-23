@@ -188,7 +188,7 @@ TOOLS = {
         "required": ["source_id"]},
     "search_platform": {
         "description": "Search outside these sources, in the rest of KB Curation: knowledge base articles (what the chatbots answer from), "
-                       "Signal topics (questions the assistants couldn't answer), visitor comments and requests, and Worklog issues. "
+                       "Signal topics (questions the assistants couldn't answer), visitor comments and requests, Worklog issues, and the other TTU Online products that can be searched (for example Texas Skills job and skill data). "
                        "Only what the person may open is searched. Use when they ask about the knowledge bases, the chatbots' gaps or work items.",
         "params": {"query": {"type": "string", "description": "What to look for."}},
         "required": ["query"]},
