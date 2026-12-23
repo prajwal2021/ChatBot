@@ -16,7 +16,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.orm import Session
 
-from . import activity_log, atlas, atlas_api, pk_studio, ai, assistant, categorize, cb_api, chat_test, support, chatbot_kb, docgen, gdocs, pipeline, publish, review, scope, servicenow, sn_api, personal, team, orbit_api, orbit_connect, work_api, signal_api, gate, signal_loop, notices, everything, voice, web_agent
+from . import activity_log, atlas, atlas_api, pk_studio, ai, assistant, categorize, cb_api, chat_test, support, chatbot_kb, docgen, gdocs, pipeline, publish, review, scope, servicenow, sn_api, personal, team, orbit_api, orbit_connect, work_api, work_team, signal_api, gate, signal_loop, notices, everything, voice, web_agent
 from .config import DATA_DIR, EXTRA_ORIGINS, WEB_ORIGIN
 from .crawler import canon
 from .db import Base, SessionLocal, engine, get_db
@@ -84,6 +84,10 @@ async def lifespan(_: FastAPI):
     Base.metadata.create_all(engine)
     with engine.begin() as con:            # additive changes for databases created by an earlier version
         con.exec_driver_sql("ALTER TABLE sources ADD COLUMN IF NOT EXISTS exclude JSONB DEFAULT '[]'::jsonb")
+        for col in ("title VARCHAR(80) DEFAULT ''", "org_role VARCHAR(10)", "manager_id INTEGER", "also_reports_to JSONB DEFAULT '[]'::jsonb"):
+            con.exec_driver_sql(f"ALTER TABLE users ADD COLUMN IF NOT EXISTS {col}")           # the team in Orbit (work_team.py)
+        for col in ("reviewer_id INTEGER", "requested_by INTEGER"):
+            con.exec_driver_sql(f"ALTER TABLE work_issues ADD COLUMN IF NOT EXISTS {col}")
         con.exec_driver_sql("ALTER TABLE chatbots ADD COLUMN IF NOT EXISTS support_on BOOLEAN DEFAULT FALSE")
         con.exec_driver_sql("ALTER TABLE sn_articles ADD COLUMN IF NOT EXISTS support_shown BOOLEAN DEFAULT FALSE")
         con.exec_driver_sql("ALTER TABLE pages ADD COLUMN IF NOT EXISTS found_via VARCHAR(10) DEFAULT 'link'")
@@ -169,6 +173,7 @@ app.include_router(assistant.router) # the Personal KB and Team KB chat: an assi
 app.include_router(team.router)      # Team KB: the dev team asks about each other's Personal KB projects
 app.include_router(pk_studio.router) # Personal KB: Studio documents, chat exports, read-only share links
 app.include_router(atlas_api.router) # Personal KB: Atlas, the map and memory of everything done in Claude
+app.include_router(work_team.router)        # Orbit: the team, who reports to whom, reviews and intake
 app.include_router(work_api.router)         # Worklog: projects, issues, sprints, board (planning/worklog.md)
 app.include_router(orbit_api.router)        # Orbit: everyone's work in one map, fed by Claude (planning/orbit.md)
 app.include_router(orbit_connect.api)       # Orbit: tokens, Claude Code sync, sign-in approval

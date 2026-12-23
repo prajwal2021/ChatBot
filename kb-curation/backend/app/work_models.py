@@ -103,6 +103,8 @@ class WorkIssue(Base):
     rank: Mapped[float] = mapped_column(Float, default=0, index=True)       # order in the backlog and on the board
     created_by: Mapped[str] = mapped_column(String(120), default="")
     session_id: Mapped[int | None] = mapped_column(Integer)                 # the Claude session it came from, if any
+    reviewer_id: Mapped[int | None] = mapped_column(Integer, index=True)    # who checks it when it is In review (default: the assignee's lead)
+    requested_by: Mapped[int | None] = mapped_column(Integer)               # who asked for it, when that isn't who wrote it down
     created_at: Mapped[datetime] = mapped_column(TS, default=now)
     updated_at: Mapped[datetime] = mapped_column(TS, default=now)
     done_at: Mapped[datetime | None] = mapped_column(TS)

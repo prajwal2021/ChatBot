@@ -257,6 +257,11 @@ class User(Base):
     must_change_password: Mapped[bool] = mapped_column(Boolean, default=False)   # a password an admin set: change it before anything else
     kb_view_only: Mapped[bool] = mapped_column(Boolean, default=False)   # sees their KBs (releases too) but changes nothing in them
     agentscope: Mapped[bool] = mapped_column(Boolean, default=False)     # may open AgentScope (admins always may)
+    # the team, as Orbit knows it (work_team.py): what they do, who they report to, and their part in how work moves
+    title: Mapped[str] = mapped_column(String(80), default="")           # "Developer", "GA Dev", "Director" …
+    org_role: Mapped[str | None] = mapped_column(String(10), nullable=True)   # director | scrum | lead | member; None: not on the team
+    manager_id: Mapped[int | None] = mapped_column(Integer, nullable=True)    # who they report to
+    also_reports_to: Mapped[list] = mapped_column(JSONB, default=list)        # user ids: a second line (straight to the director)
     created_at: Mapped[datetime] = mapped_column(TS, default=now)
 
 
