@@ -811,9 +811,12 @@ def check_link(link_id: int, trigger: str = "manual", actor: str = "system", aud
         payload = [{"id": a.id, "title": current_text(a)[0], "content": current_text(a)[1]} for a in sorted(arts.values(), key=lambda a: a.id)]
         cats = ", ".join(dict.fromkeys(c.path for c in (db.get(SnCategory, l.category_id) for l in sibs) if c))
         sib_ids, url = [l.id for l in sibs], link.url
+        new_topics = any(l.article_id is None and l.created_by != MAPPED_BY for l in sibs)
         db.commit()                                           # no transaction stays open while the AI reads
         try:
-            decisions = sn_ai.reconcile(cats, url, diff, page["text"], payload, audit=audit)
+            # a page pinned to single articles, or linked by the link mapping, is only compared with the articles
+            # it has: it never brings in new ones
+            decisions = sn_ai.reconcile(cats, url, diff, page["text"], payload, audit=audit, new_topics=new_topics)
         except sn_ai.AIError as e:
             ev.error = str(e)
             ev.summary = ("The page changed, but the AI could not review it: " if not audit else "The AI check failed: ") + str(e)
@@ -860,14 +863,22 @@ def check_link(link_id: int, trigger: str = "manual", actor: str = "system", aud
 
 
 TZ = ZoneInfo("America/Chicago")   # Lubbock
-SLOTS = tuple(range(24))             # every linked page is checked every hour, on the hour (Lubbock time)
+SLOTS = tuple(range(24))             # a TTU page is checked every hour, on the hour (Lubbock time)
+MAPPED_BY = "Link mapping"           # who the links found by sn_map are from
+DAILY_SLOTS = (3,)                   # a page on another site once a day: they change rarely, are large and are not ours to load
 
 
-def next_slot(t: datetime) -> datetime:
+def is_ttu(url: str) -> bool:
+    from urllib.parse import urlsplit
+    h = (urlsplit(url or "").hostname or "").lower()
+    return h == "ttu.edu" or h.endswith(".ttu.edu")
+
+
+def next_slot(t: datetime, hourly: bool = True) -> datetime:
     """The first check time strictly after t. Built from the local date, so the hours stay put across daylight saving."""
     day = t.astimezone(TZ).date()
     for d in (day, day + timedelta(days=1)):
-        for h in SLOTS:
+        for h in (SLOTS if hourly else DAILY_SLOTS):
             slot = datetime.combine(d, clock(h), tzinfo=TZ)
             if slot > t:
                 return slot
@@ -875,7 +886,7 @@ def next_slot(t: datetime) -> datetime:
 
 
 def _reschedule(link: SnLink) -> None:
-    link.next_run_at = next_slot(now())     # schedule_hours is no longer used: the times are fixed in SLOTS
+    link.next_run_at = next_slot(now(), is_ttu(link.url))     # schedule_hours is no longer used: the times are fixed
 
 
 # ── background worker (separate from the website crawl queue) ─────────────────
@@ -942,7 +953,9 @@ def start_background() -> None:
             enqueue(l.id, "manual", "system")
         nxt = next_slot(now())
         for l in db.scalars(select(SnLink).where(or_(SnLink.next_run_at.is_(None), SnLink.next_run_at > nxt))):
-            l.next_run_at = nxt                               # links saved as "manual only" or "every week" before the fixed times
+            due = next_slot(now(), is_ttu(l.url))
+            if l.next_run_at is None or l.next_run_at > due:  # links saved as "manual only" or "every week" before the fixed times
+                l.next_run_at = due
         db.commit()
     finally:
         db.close()

@@ -83,7 +83,7 @@ export default function SnHowItWorksPage() {
       stat: d.last_import ? [d.total, `articles, pulled ${day(d.last_import)}`] : ["—", "not imported yet"] },
     { t: "Link web pages", you: true, who: "You", see: ["See them in Web pages", "/servicenow/web-pages"],
       d: "Each category is linked to the TTU web pages its articles are based on.", stat: [d.pages.total, "pages watched"] },
-    { t: "Scheduled check", who: "Automatic", d: "Every page is read again every hour, on the hour, or when you press Check now, and compared with the last time. Web pages shows when each was last pulled.",
+    { t: "Scheduled check", who: "Automatic", d: "A TTU page is read again every hour, on the hour; a page on another site, such as a Canvas guide, once a day at 3 a.m. You can also press Check now. Each read is compared with the last one. Web pages shows when each was last pulled.",
       after: <p className="ml-11 rounded-lg border border-orange-200 bg-orange-50 px-3 py-1.5 text-xs text-orange-700">If a page can&apos;t be read, it shows in To do → Needs attention{d.pages.error ? ` (${d.pages.error} now)` : ""}</p> },
     { t: "AI suggests a change", who: "Automatic",
       d: <>When a page changed, the AI reads what changed and suggests one of:
