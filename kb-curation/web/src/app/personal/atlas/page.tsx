@@ -40,7 +40,8 @@ function Atlas() {
   const params = useSearchParams();
   const me = useApi<Me>("/api/me");
   const [busy, setBusy] = useState(false);
-  const d = useApi<Graph>(me.data?.personal_kb ? "/api/personal/atlas/graph" : null, busy ? 3500 : 30000);
+  const of = params.get("of") || "";                            // whose Atlas is on screen (a share, or oversight); empty = your own
+  const d = useApi<Graph>(me.data?.personal_kb ? `/api/personal/atlas/graph${of ? `?of=${of}` : ""}` : null, busy ? 3500 : 30000);
   const g = d.data;
   const reading = !!g?.threads.some((t) => t.status === "queued" || t.status === "reading");
   if (reading !== busy) setBusy(reading);                       // look again sooner while something is being read
@@ -56,10 +57,17 @@ function Atlas() {
     if (p?.type === "thread") q.set("thread", String(p.id));
     if (p?.type === "project") q.set("project", String(p.id));
     if (p?.type === "loose") q.set("project", "none");
+    if (of) q.set("of", of);
     // straight to the address bar (useSearchParams follows it): what is open is this page's own state, nothing to ask the
     // server for. router.replace stops answering once the page was loaded with a query in the address (a reload, a shared link).
     window.history.replaceState(null, "", `${window.location.pathname}${q.size ? `?${q}` : ""}`);
-  }, [view, pick]);
+  }, [view, pick, of]);
+  const viewOf = useCallback((id: string) => {
+    const q = new URLSearchParams();
+    if (id) q.set("of", id);
+    window.history.replaceState(null, "", `${window.location.pathname}${q.size ? `?${q}` : ""}`);
+    d.reload();
+  }, [d]);
   const [filter, setFilter] = useState<Filter>({ state: "all", topic: null, q: "" });
   const [spot, setSpot] = useState<Spot | null>(null);
   const [ask, setAsk] = useState<{ project: number | null } | null>(null);
@@ -70,7 +78,7 @@ function Atlas() {
     if (!wantItem || !g) return;
     const i = g.items.find((x) => x.id === wantItem);
     if (i) setSpot({ thread: i.thread_id, at: i.at, quote: i.quote });   // eslint-disable-line react-hooks/set-state-in-effect
-    window.history.replaceState(null, "", `${window.location.pathname}${i ? `?thread=${i.thread_id}` : ""}`);
+    window.history.replaceState(null, "", `${window.location.pathname}?${new URLSearchParams({ ...(i ? { thread: String(i.thread_id) } : {}), ...(of ? { of } : {}) })}`);
   }, [wantItem, !!g]);   // eslint-disable-line react-hooks/exhaustive-deps
   const reload = d.reload;
   const totals = useMemo(() => ({
@@ -89,11 +97,17 @@ function Atlas() {
           <span className="grid size-8 place-items-center rounded-xl bg-[#161616] text-white"><Waypoints className="size-4" /></span>
           <div>
             <h1 className="text-[15px] font-semibold leading-tight tracking-tight">Atlas</h1>
-            <p className="text-[11.5px] leading-tight text-neutral-500">Everything you did in Claude</p>
+            <p className="text-[11.5px] leading-tight text-neutral-500">{g.read_only ? `${g.viewing.name}'s work in Claude` : "Everything you did in Claude"}</p>
           </div>
+          {!!g.viewing.options.length && (
+            <select value={of} onChange={(e) => viewOf(e.target.value)} aria-label="Whose Atlas"
+              className="ml-1 h-8 max-w-[180px] rounded-lg border border-line bg-white px-2 text-[12.5px] font-medium outline-none focus:border-neutral-400">
+              {g.viewing.options.map((o) => <option key={o.id} value={o.self ? "" : String(o.id)}>{o.self ? "You" : o.name}</option>)}
+            </select>
+          )}
         </div>
         <nav className="flex items-center rounded-xl bg-neutral-100 p-0.5" aria-label="Views">
-          {VIEWS.map((v) => (
+          {VIEWS.filter((v) => v.id !== "connect" || !g.read_only).map((v) => (
             <button key={v.id} type="button" onClick={() => go({ view: v.id })} aria-current={view === v.id ? "page" : undefined}
               className={cn("flex items-center gap-1.5 rounded-[10px] px-3 py-1.5 text-[13px] font-medium transition-colors", view === v.id ? "bg-white text-ink shadow-sm" : "text-neutral-500 hover:text-ink")}>
               <v.icon className="size-3.5" />{v.label}
@@ -135,11 +149,14 @@ function Atlas() {
           {!empty && <button type="button" onClick={() => setAsk({ project: pick?.type === "project" ? pick.id : null })} className="flex items-center gap-1.5 rounded-xl bg-ink px-3 py-1.5 text-[13px] font-medium text-white hover:bg-neutral-800"><Sparkles className="size-3.5" /> Ask your memory</button>}
         </div>
       </header>
+      {g.read_only && <p className="flex shrink-0 items-center gap-2 border-b border-neutral-200 bg-neutral-50 px-5 py-1.5 text-[12.5px] text-neutral-600"><CircleAlert className="size-3.5" /> Viewing {g.viewing.name}&apos;s Atlas. Read only — nothing here can be changed.</p>}
       {!g.ai_on && !empty && <p className="flex shrink-0 items-center gap-2 border-b border-amber-200 bg-amber-50 px-5 py-1.5 text-[12.5px] text-amber-900"><CircleAlert className="size-3.5" /> The AI is off on this server: conversations are kept and searchable, but not read for decisions, tasks or links.</p>}
       <div className="relative flex min-h-0 flex-1">
         <div className="relative min-w-0 flex-1">
           {view === "connect" ? <Connect g={g} reload={reload} />
-            : empty ? <Welcome go={() => go({ view: "connect" })} />
+            : empty ? (g.read_only
+                ? <div className="grid h-full place-items-center bg-[#fbfbfa] px-6 text-center text-[13px] text-neutral-500">{g.viewing.name} has nothing in Atlas yet.</div>
+                : <Welcome go={() => go({ view: "connect" })} />)
             : view === "map" ? <AtlasMap g={g} filter={filter} pick={pick} onPick={(p) => go({ pick: p })} onSpot={setSpot} me={me.data?.name ?? ""} />
             : view === "timeline" ? <Timeline g={g} pick={pick} onPick={(p) => go({ pick: p })} onSpot={setSpot} reload={reload} />
             : view === "sessions" ? <Sessions g={g} onPick={(p) => go({ pick: p })} onSpot={setSpot} />
@@ -147,8 +164,8 @@ function Atlas() {
         </div>
         {view !== "connect" && <Panel g={g} pick={pick} onPick={(p) => go({ pick: p })} onSpot={setSpot} onAsk={(project) => setAsk({ project })} reload={reload} />}
       </div>
-      {spot && <Reader spot={spot} onSpot={setSpot} onClose={() => setSpot(null)} />}
-      {ask && <Ask g={g} projectId={ask.project} onSpot={setSpot} onClose={() => setAsk(null)} />}
+      {spot && <Reader spot={spot} of={of} onSpot={setSpot} onClose={() => setSpot(null)} />}
+      {ask && <Ask g={g} of={of} projectId={ask.project} onSpot={setSpot} onClose={() => setAsk(null)} />}
     </div>
   );
 }

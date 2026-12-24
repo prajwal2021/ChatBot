@@ -40,8 +40,8 @@ function Body({ text, from, mark }: { text: string; from: number; mark: [number,
   return <>{piece(text.slice(0, a), "a")}<mark data-mark className="rounded-[3px] bg-amber-200/80 px-0.5 text-ink ring-2 ring-amber-200/80">{text.slice(a, b)}</mark>{piece(text.slice(b), "c")}</>;
 }
 
-export function Reader({ spot, onSpot, onClose }: { spot: Spot; onSpot: (s: Spot) => void; onClose: () => void }) {
-  const d = useApi<ThreadFull>(`/api/personal/atlas/threads/${spot.thread}`);
+export function Reader({ spot, of = "", onSpot, onClose }: { spot: Spot; of?: string; onSpot: (s: Spot) => void; onClose: () => void }) {
+  const d = useApi<ThreadFull>(`/api/personal/atlas/threads/${spot.thread}${of ? `?of=${of}` : ""}`);
   const t = d.data?.id === spot.thread ? d.data : undefined;
   const scroller = useRef<HTMLDivElement>(null);
   const msgs = useMemo(() => (t ? messages(t.text) : []), [t]);
