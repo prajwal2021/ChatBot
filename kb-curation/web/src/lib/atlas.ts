@@ -36,8 +36,10 @@ export type AItem = { id: number; thread_id: number; kind: ItemKind; text: strin
   status: string; note: string; by_person: boolean; created_at: string; updated_at: string };
 export type ALink = { id: number; src: number; dst: number; kind: LinkKind; why: string; by_person: boolean };
 export type Waiting = { id: number; title: string; chars: number; messages: number; last_at: string; claude_project: string };
+export type Viewer = { id: number; name: string; options: { id: number; name: string; self?: boolean; shared?: boolean }[] };
 export type Graph = { name: string; ai_on: boolean; embed_on: boolean; projects: AProject[]; threads: AThread[]; items: AItem[]; links: ALink[];
-  topics: { name: string; threads: number[] }[]; waiting: Waiting[]; settings: { capture_code: boolean; skip_folders: string[] } };
+  topics: { name: string; threads: number[] }[]; waiting: Waiting[]; settings: { capture_code: boolean; skip_folders: string[] } | null;
+  viewing: Viewer; read_only: boolean };
 export type ThreadFull = AThread & { text: string; cut: boolean; items: AItem[] };
 export type Cite = { n: number; thread_id: number; title: string; at: number | null; kind: string; snippet: string };
 

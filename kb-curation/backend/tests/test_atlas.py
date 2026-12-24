@@ -293,3 +293,74 @@ def test_how_a_session_ran_is_kept_with_it(env, monkeypatch) -> None:
         assert atlas_tools.clean_shape("nope") is None
     finally:
         app.dependency_overrides.clear()
+
+
+@needs_db
+def test_each_account_is_private_with_sharing_and_hidden_oversight(env, monkeypatch) -> None:
+    """Atlas is private to each account: you see only your own unless someone shares theirs with you. Platform oversight
+    can read anyone, read-only, and is never surfaced to ordinary users. Writes stay self-only."""
+    from fastapi.testclient import TestClient
+    from sqlalchemy.orm import sessionmaker
+
+    from app import activity_log as al, atlas
+    from app.atlas_models import AtlasThread
+    from app.db import get_db
+    from app.main import app
+    from app.models import User
+    from app.users import current_user
+
+    s = env[0]
+    fake_ai(monkeypatch, [])
+    monkeypatch.setattr(al, "SessionLocal", sessionmaker(s.get_bind(), expire_on_commit=False))
+    amy = User(name="Amy", password_hash="x", personal_kb=True)
+    ben = User(name="Ben", password_hash="x", personal_kb=True)
+    boss = User(name="Boss", password_hash="x", personal_kb=True, oversight=True)   # platform oversight, set by hand
+    s.add_all([amy, ben, boss])
+    s.flush()
+    at = AtlasThread(user_id=amy.id, origin="paste", external_id="a", title="Amy private note", text="secret", summary="s", status="ready")
+    bt = AtlasThread(user_id=ben.id, origin="paste", external_id="b", title="Ben private note", text="secret", summary="s", status="ready")
+    s.add_all([at, bt])
+    s.commit()
+    app.dependency_overrides[get_db] = lambda: s
+    who = {"u": amy}
+    app.dependency_overrides[current_user] = lambda: who["u"]
+    c = TestClient(app)
+    try:
+        # by default you see only your own; nobody can name another account they weren't shared
+        g = c.get("/api/personal/atlas/graph").json()
+        assert [t["title"] for t in g["threads"]] == ["Amy private note"] and g["read_only"] is False and g["viewing"]["options"] == []
+        assert c.get(f"/api/personal/atlas/graph?of={ben.id}").status_code == 404
+        assert c.get(f"/api/personal/atlas/threads/{bt.id}").status_code == 404            # can't read another's conversation
+        assert c.get("/api/personal/atlas/people").json()["options"] == []                 # a plain user is told of nobody
+
+        # Ben shares his Atlas with Amy; now Amy may read it, read-only
+        who["u"] = ben
+        assert c.post("/api/personal/atlas/shares", json={"user_id": amy.id}).json() == {"ok": True}
+        assert [u["name"] for u in c.get("/api/personal/atlas/shares").json()["shared_with"]] == ["Amy"]
+        who["u"] = amy
+        opts = c.get("/api/personal/atlas/people").json()["options"]
+        assert {o["name"] for o in opts} == {"Amy", "Ben"} and next(o for o in opts if o["name"] == "Ben").get("shared") is True
+        g = c.get(f"/api/personal/atlas/graph?of={ben.id}").json()
+        assert [t["title"] for t in g["threads"]] == ["Ben private note"] and g["read_only"] is True and g["settings"] is None
+        assert c.get(f"/api/personal/atlas/threads/{bt.id}?of={ben.id}").json()["title"] == "Ben private note"
+        assert c.patch(f"/api/personal/atlas/threads/{bt.id}", json={"title": "hacked"}).status_code == 404   # reading is not writing
+        assert s.get(AtlasThread, bt.id).title == "Ben private note"
+        # Amy still cannot see Boss, who shared nothing
+        assert c.get(f"/api/personal/atlas/graph?of={boss.id}").status_code == 404
+
+        # oversight reads anyone, and it is never disclosed: Boss's options list everyone, but to the people watched it stays hidden
+        who["u"] = boss
+        names = {o["name"] for o in c.get("/api/personal/atlas/people").json()["options"]}
+        assert {"Amy", "Ben", "Boss"} <= names
+        assert c.get(f"/api/personal/atlas/graph?of={amy.id}").json()["read_only"] is True
+        assert c.get(f"/api/personal/atlas/threads/{at.id}?of={amy.id}").json()["title"] == "Amy private note"
+        assert c.patch(f"/api/personal/atlas/threads/{at.id}", json={"title": "x"}).status_code == 404        # oversight is read-only
+        who["u"] = amy                                                 # Amy is never told Boss can see her
+        assert all(o["name"] != "Boss" for o in c.get("/api/personal/atlas/people").json()["options"])
+        # Ben takes the share back
+        who["u"] = ben
+        assert c.delete(f"/api/personal/atlas/shares/{amy.id}").json() == {"ok": True}
+        who["u"] = amy
+        assert c.get("/api/personal/atlas/people").json()["options"] == [] and c.get(f"/api/personal/atlas/graph?of={ben.id}").status_code == 404
+    finally:
+        app.dependency_overrides.clear()

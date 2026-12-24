@@ -1,7 +1,7 @@
 "use client";
 /* How conversations get into Atlas: Claude Code by itself (the sync hook), claude.ai and Claude Desktop through the
    connector, an export of everything so far, or a paste. And the ask drawer: questions answered from the memory. */
-import { ArrowUp, Check, ClipboardPaste, Copy, FileUp, Loader2, MessageSquare, Sparkles, Terminal, X } from "lucide-react";
+import { ArrowUp, Check, ClipboardPaste, Copy, FileUp, Loader2, MessageSquare, Sparkles, Terminal, UserPlus, Users, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { API, api, useApi } from "@/lib/api";
 import { cn, plural } from "@/lib/utils";
@@ -60,7 +60,7 @@ export function Connect({ g, reload }: { g: Graph; reload: () => void }) {
       <div className="mx-auto grid max-w-5xl gap-4 px-5 py-6 lg:grid-cols-2">
         <Card icon={Terminal} title="Claude Code" tag="Automatic">
           <p>Every Claude Code session on your computer is sent to Atlas as it happens and when it ends: what you and Claude wrote, and which files each tool touched (never tool output or file contents). A new session in the same folder starts with where the last one left off.</p>
-          <Switch on={g.settings.capture_code} onChange={(on) => run("capture", () => api(`${BASE}/settings`, { method: "PUT", body: { capture_code: on } }))} label="Keep my Claude Code sessions" hint="Off: sessions the hook sends are not kept." />
+          <Switch on={!!g.settings?.capture_code} onChange={(on) => run("capture", () => api(`${BASE}/settings`, { method: "PUT", body: { capture_code: on } }))} label="Keep my Claude Code sessions" hint="Off: sessions the hook sends are not kept." />
           <p className="font-medium text-ink">Install the hook once (it also adds the connector to Claude Code):</p>
           {token ? <CopyBox label="the install command" text={(info.data?.install ?? "").replace("<token>", token)} />
             : <button type="button" disabled={!!busy} onClick={() => run("token", async () => setToken((await api<{ token: string }>(`${BASE}/token`, { method: "POST" })).token))} className="rounded-xl border border-line bg-white px-3 py-2 text-[13px] font-medium hover:border-neutral-400">Create a key and show the command</button>}
@@ -102,6 +102,8 @@ export function Connect({ g, reload }: { g: Graph; reload: () => void }) {
           )}
         </Card>
 
+        <Sharing />
+
         <Card icon={ClipboardPaste} title="One conversation" tag="Paste">
           <p>Copy a chat (or notes from a meeting, a call, anything you want remembered) and paste it. Lines starting with “Person:” and “Claude:” are shown as a conversation.</p>
           <input value={paste.title} onChange={(e) => setPaste({ ...paste, title: e.target.value })} placeholder="Title (optional)" aria-label="Title" className="h-9 w-full rounded-xl border border-line px-3 text-[13px] outline-none focus:border-neutral-400" />
@@ -116,7 +118,7 @@ export function Connect({ g, reload }: { g: Graph; reload: () => void }) {
 type Turn = { q: string; a?: string; cites?: Cite[]; error?: string };
 
 /** Ask your memory: answered only from what Atlas kept, each fact with the conversation it came from. */
-export function Ask({ g, projectId, onSpot, onClose }: { g: Graph; projectId: number | null; onSpot: (s: Spot) => void; onClose: () => void }) {
+export function Ask({ g, of = "", projectId, onSpot, onClose }: { g: Graph; of?: string; projectId: number | null; onSpot: (s: Spot) => void; onClose: () => void }) {
   const [turns, setTurns] = useState<Turn[]>([]);
   const [q, setQ] = useState("");
   const [busy, setBusy] = useState(false);
@@ -131,7 +133,7 @@ export function Ask({ g, projectId, onSpot, onClose }: { g: Graph; projectId: nu
     setQ("");
     setBusy(true);
     try {
-      const out = await api<{ answer: string; cites: Cite[] }>(`${BASE}/ask`, { body: { question: question.trim(), project_id: projectId, history } });
+      const out = await api<{ answer: string; cites: Cite[] }>(`${BASE}/ask${of ? `?of=${of}` : ""}`, { body: { question: question.trim(), project_id: projectId, history } });
       setTurns((t) => t.map((x, n) => (n === t.length - 1 ? { ...x, a: out.answer, cites: out.cites } : x)));
     } catch (e) {
       setTurns((t) => t.map((x, n) => (n === t.length - 1 ? { ...x, error: (e as Error).message } : x)));
@@ -187,5 +189,40 @@ export function Ask({ g, projectId, onSpot, onClose }: { g: Graph; projectId: nu
         </form>
       </div>
     </div>
+  );
+}
+
+
+/** Let a teammate read your Atlas (read-only), and take it back. Your Atlas is private to you until you add someone. */
+function Sharing() {
+  const toast = useToast();
+  const d = useApi<{ shared_with: { id: number; name: string }[]; people: { id: number; name: string }[] }>(`${BASE}/shares`);
+  const [add, setAdd] = useState<number | "">("");
+  const [busy, setBusy] = useState(false);
+  const act = async (fn: () => Promise<unknown>) => { setBusy(true); try { await fn(); d.reload(); } catch (e) { toast((e as Error).message, true); } finally { setBusy(false); } };
+  return (
+    <Card icon={Users} title="Sharing" tag="Private by default">
+      <p>Your Atlas is private to you. To let a teammate read it (not change it), add them here; remove them any time. New accounts start with nothing shared.</p>
+      {!!d.data?.shared_with.length && (
+        <ul className="divide-y divide-line rounded-xl border border-line">
+          {d.data.shared_with.map((u) => (
+            <li key={u.id} className="flex items-center gap-2 px-3 py-2 text-[13px]">
+              <Users className="size-3.5 text-neutral-400" /><span className="flex-1 font-medium">{u.name}</span>
+              <button type="button" disabled={busy} onClick={() => act(() => api(`${BASE}/shares/${u.id}`, { method: "DELETE" }))} className="text-[12px] font-medium text-brand hover:underline">Remove</button>
+            </li>
+          ))}
+        </ul>
+      )}
+      {d.data && (d.data.people.length ? (
+        <div className="flex items-center gap-2">
+          <select value={add} onChange={(e) => setAdd(e.target.value ? Number(e.target.value) : "")} className="h-9 flex-1 rounded-[10px] border border-line bg-white px-2.5 text-[13px] outline-none focus:border-neutral-400">
+            <option value="">Add someone…</option>
+            {d.data.people.map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}
+          </select>
+          <button type="button" disabled={!add || busy} onClick={() => act(async () => { await api(`${BASE}/shares`, { body: { user_id: add } }); setAdd(""); })}
+            className="flex items-center gap-1.5 rounded-[10px] bg-ink px-3 py-2 text-[13px] font-medium text-white hover:bg-neutral-800 disabled:opacity-50"><UserPlus className="size-4" /> Share</button>
+        </div>
+      ) : !d.data.shared_with.length ? <p className="text-[12.5px] text-neutral-500">No one else uses Personal KB yet.</p> : null)}
+    </Card>
   );
 }

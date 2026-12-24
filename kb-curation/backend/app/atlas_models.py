@@ -121,6 +121,16 @@ class AtlasLink(Base):
     created_at: Mapped[datetime] = mapped_column(TS, default=now)
 
 
+class AtlasAccess(Base):
+    """One person let another read their Atlas (read-only). The owner grants and revokes it; the viewer only reads."""
+    __tablename__ = "atlas_access"
+    __table_args__ = (UniqueConstraint("owner_id", "viewer_id"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    owner_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    viewer_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    created_at: Mapped[datetime] = mapped_column(TS, default=now)
+
+
 class AtlasSetting(Base):
     """One row per person who opened Atlas: what is captured without being asked."""
     __tablename__ = "atlas_settings"

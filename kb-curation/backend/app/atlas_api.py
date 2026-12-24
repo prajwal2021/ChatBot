@@ -13,12 +13,13 @@ from sqlalchemy import delete, func, select, update
 from sqlalchemy.orm import Session, defer
 
 from . import ai, atlas
-from .atlas_models import (ITEM_KINDS, ITEM_STATUS, LINK_KINDS, PROJECT_STATUS, THREAD_STATES, AtlasAsk, AtlasItem, AtlasLink,
+from .atlas_models import (ITEM_KINDS, ITEM_STATUS, LINK_KINDS, PROJECT_STATUS, THREAD_STATES, AtlasAccess, AtlasAsk, AtlasItem, AtlasLink,
                            AtlasProject, AtlasThread)
 from .config import OPENAI_API_KEY
 from .db import get_db
 from .models import User, now
 from .personal import pk_user
+from sqlalchemy import or_
 
 router = APIRouter(prefix="/api/personal/atlas")
 TEXT_AT_ONCE = 600_000       # characters of a conversation the reader gets in one go
@@ -27,6 +28,31 @@ TEXT_AT_ONCE = 600_000       # characters of a conversation the reader gets in o
 def _mine(db: Session, user: User, model, row_id: int):
     row = db.get(model, row_id)
     if row is None or row.user_id != user.id:
+        raise HTTPException(404, "That does not exist.")
+    return row
+
+
+def can_view(db: Session, me: User, owner_id: int) -> bool:
+    """Whether `me` may read `owner_id`'s Atlas: their own always; someone who shared theirs with them; and platform
+    oversight (set by hand, read-only, never surfaced)."""
+    if owner_id == me.id or me.oversight:
+        return True
+    return db.scalar(select(AtlasAccess.id).where(AtlasAccess.owner_id == owner_id, AtlasAccess.viewer_id == me.id)) is not None
+
+
+def viewed(db: Session, me: User, of) -> User:
+    """Whose Atlas a read is for: `me` by default, or another account `me` is allowed to read. Writes never call this."""
+    if of in (None, "", me.id, str(me.id)):
+        return me
+    target = db.get(User, int(of)) if str(of).isdigit() else None
+    if target is None or not can_view(db, me, target.id):
+        raise HTTPException(404, "That does not exist.")
+    return target
+
+
+def _row(db: Session, owner: User, model, row_id: int):
+    row = db.get(model, row_id)
+    if row is None or row.user_id != owner.id:
         raise HTTPException(404, "That does not exist.")
     return row
 
@@ -52,23 +78,77 @@ def link_dict(ln: AtlasLink) -> dict:
     return {"id": ln.id, "src": ln.src_id, "dst": ln.dst_id, "kind": ln.kind, "why": ln.why, "by_person": ln.by_person}
 
 
-@router.get("/graph")
-def graph(user: User = Depends(pk_user), db: Session = Depends(get_db)):
-    """Everything the map draws: projects, the conversations in them, what was remembered, and how they connect."""
-    s = atlas.settings(db, user)
+def viewer_dict(db: Session, me: User, owner: User) -> dict:
+    """Who you can look at (never naming oversight): always yourself; people who shared their Atlas with you; and, only
+    when you have oversight, everyone else. Plus who you are viewing now."""
+    seen = {me.id: {"id": me.id, "name": me.name, "self": True}}
+    for u in db.scalars(select(User).join(AtlasAccess, AtlasAccess.owner_id == User.id).where(AtlasAccess.viewer_id == me.id).order_by(User.name)):
+        seen.setdefault(u.id, {"id": u.id, "name": u.name, "shared": True})
+    if me.oversight:
+        for u in db.scalars(select(User).where(User.id != me.id, or_(User.personal_kb.is_(True), User.is_admin.is_(True))).order_by(User.name)):
+            seen.setdefault(u.id, {"id": u.id, "name": u.name})
+    return {"id": owner.id, "name": owner.name, "options": list(seen.values()) if len(seen) > 1 else []}
+
+
+@router.get("/people")
+def people(user: User = Depends(pk_user), db: Session = Depends(get_db)):
+    """The accounts you may view (for the switcher). A plain user with no shares gets only themselves."""
+    return viewer_dict(db, user, user)
+
+
+class ShareIn(BaseModel):
+    user_id: int
+
+
+@router.get("/shares")
+def shares(user: User = Depends(pk_user), db: Session = Depends(get_db)):
+    """Who you have shared your Atlas with (read-only), and who you could add."""
+    with_ = db.execute(select(User.id, User.name).join(AtlasAccess, AtlasAccess.viewer_id == User.id).where(AtlasAccess.owner_id == user.id).order_by(User.name)).all()
+    has = {i for i, _ in with_}
+    others = db.execute(select(User.id, User.name).where(User.id != user.id, User.personal_kb.is_(True), User.id.notin_(has or {0})).order_by(User.name)).all()
+    return {"shared_with": [{"id": i, "name": n} for i, n in with_], "people": [{"id": i, "name": n} for i, n in others]}
+
+
+@router.post("/shares")
+def add_share(b: ShareIn, user: User = Depends(pk_user), db: Session = Depends(get_db)):
+    """Let another person read your Atlas (read-only). They can take it back any time by removing the share."""
+    other = db.get(User, b.user_id)
+    if other is None or other.id == user.id or not other.personal_kb:
+        raise HTTPException(400, "Pick someone who uses Personal KB.")
+    if not db.scalar(select(AtlasAccess.id).where(AtlasAccess.owner_id == user.id, AtlasAccess.viewer_id == other.id)):
+        db.add(AtlasAccess(owner_id=user.id, viewer_id=other.id))
+        db.commit()
+    return {"ok": True}
+
+
+@router.delete("/shares/{uid}")
+def remove_share(uid: int, user: User = Depends(pk_user), db: Session = Depends(get_db)):
+    db.execute(delete(AtlasAccess).where(AtlasAccess.owner_id == user.id, AtlasAccess.viewer_id == uid))
     db.commit()
+    return {"ok": True}
+
+
+@router.get("/graph")
+def graph(of: str | None = None, user: User = Depends(pk_user), db: Session = Depends(get_db)):
+    """Everything the map draws: projects, the conversations in them, what was remembered, and how they connect.
+    Yours by default; `of` reads another account you may view (a share, or oversight). Reads only."""
+    owner = viewed(db, user, of)
+    mine = owner.id == user.id
+    s = atlas.settings(db, owner)
+    if mine:
+        db.commit()
     rows = db.execute(select(AtlasThread, func.length(AtlasThread.text)).options(defer(AtlasThread.text), defer(AtlasThread.embedding))
-                      .where(AtlasThread.user_id == user.id).order_by(AtlasThread.last_at.desc())).all()
+                      .where(AtlasThread.user_id == owner.id).order_by(AtlasThread.last_at.desc())).all()
     shown = [(t, n) for t, n in rows if t.status != "waiting"]
     ids = {t.id for t, _ in shown}
-    items = db.scalars(select(AtlasItem).where(AtlasItem.user_id == user.id).order_by(AtlasItem.id.desc()).limit(5000)).all()
-    links = [ln for ln in db.scalars(select(AtlasLink).where(AtlasLink.user_id == user.id)) if ln.src_id in ids and ln.dst_id in ids]
-    projects = db.scalars(select(AtlasProject).where(AtlasProject.user_id == user.id).order_by(AtlasProject.last_activity_at.desc())).all()
+    items = db.scalars(select(AtlasItem).where(AtlasItem.user_id == owner.id).order_by(AtlasItem.id.desc()).limit(5000)).all()
+    links = [ln for ln in db.scalars(select(AtlasLink).where(AtlasLink.user_id == owner.id)) if ln.src_id in ids and ln.dst_id in ids]
+    projects = db.scalars(select(AtlasProject).where(AtlasProject.user_id == owner.id).order_by(AtlasProject.last_activity_at.desc())).all()
     topics: dict[str, dict] = {}
     for t, _ in shown:
         for name in t.topics or []:
             topics.setdefault(name.lower(), {"name": name, "threads": []})["threads"].append(t.id)
-    return {"name": atlas.NAME, "ai_on": ai.enabled(), "embed_on": bool(OPENAI_API_KEY),
+    return {"name": atlas.NAME, "ai_on": ai.enabled(), "embed_on": bool(OPENAI_API_KEY), "viewing": viewer_dict(db, user, owner), "read_only": not mine,
             "projects": [project_dict(p) for p in projects],
             "threads": [thread_dict(t, n) for t, n in shown],
             "items": [item_dict(i) for i in items if i.thread_id in ids],
@@ -76,14 +156,14 @@ def graph(user: User = Depends(pk_user), db: Session = Depends(get_db)):
             "topics": sorted((x for x in topics.values() if len(x["threads"]) > 1), key=lambda x: -len(x["threads"]))[:80],
             "waiting": [{"id": t.id, "title": t.title or "Untitled conversation", "chars": n, "messages": t.messages, "last_at": t.last_at,
                          "claude_project": t.claude_project} for t, n in rows if t.status == "waiting"],
-            "settings": {"capture_code": s.capture_code, "skip_folders": s.skip_folders or []}}
+            "settings": {"capture_code": s.capture_code, "skip_folders": s.skip_folders or []} if mine else None}
 
 
 # ── conversations ─────────────────────────────────────────────────────────────
 
 @router.get("/threads/{tid}")
-def thread(tid: int, user: User = Depends(pk_user), db: Session = Depends(get_db)):
-    t = _mine(db, user, AtlasThread, tid)
+def thread(tid: int, of: str | None = None, user: User = Depends(pk_user), db: Session = Depends(get_db)):
+    t = _row(db, viewed(db, user, of), AtlasThread, tid)
     return {**thread_dict(t, len(t.text)), "text": t.text[:TEXT_AT_ONCE], "cut": len(t.text) > TEXT_AT_ONCE,
             "items": [item_dict(i) for i in db.scalars(select(AtlasItem).where(AtlasItem.thread_id == t.id).order_by(AtlasItem.id))]}
 
@@ -436,28 +516,31 @@ class AskIn(BaseModel):
 
 
 @router.post("/ask")
-def ask(b: AskIn, user: User = Depends(pk_user), db: Session = Depends(get_db)):
+def ask(b: AskIn, of: str | None = None, user: User = Depends(pk_user), db: Session = Depends(get_db)):
+    owner = viewed(db, user, of)
     if b.project_id:
-        _mine(db, user, AtlasProject, b.project_id)
+        _row(db, owner, AtlasProject, b.project_id)
     hist = [{"role": m.get("role"), "content": str(m.get("content") or "")[:6000]} for m in b.history[-8:] if m.get("role") in ("user", "assistant")]
     try:
-        out = atlas.ask(db, user, b.question.strip(), b.project_id, hist)
+        out = atlas.ask(db, owner, b.question.strip(), b.project_id, hist)
     except ai.AIError as e:
         raise HTTPException(502, f"The AI did not answer ({e}). Try again in a moment.") from e
-    db.add(AtlasAsk(user_id=user.id, question=b.question.strip(), answer=out["answer"], cites=out["cites"]))
-    db.commit()
+    if owner.id == user.id:                                    # don't keep an ask made while reading someone else's Atlas
+        db.add(AtlasAsk(user_id=user.id, question=b.question.strip(), answer=out["answer"], cites=out["cites"]))
+        db.commit()
     return out
 
 
 @router.get("/search")
-def search(q: str = "", user: User = Depends(pk_user), db: Session = Depends(get_db)):
+def search(q: str = "", of: str | None = None, user: User = Depends(pk_user), db: Session = Depends(get_db)):
     """Find a conversation or something remembered, by its words."""
+    owner = viewed(db, user, of)
     if len(q.strip()) < 2:
         return {"threads": [], "items": [], "passages": []}
     like = f"%{q.strip()}%"
-    threads = db.execute(select(AtlasThread.id, AtlasThread.title).where(AtlasThread.user_id == user.id, AtlasThread.status != "waiting",
+    threads = db.execute(select(AtlasThread.id, AtlasThread.title).where(AtlasThread.user_id == owner.id, AtlasThread.status != "waiting",
                                                                          AtlasThread.title.ilike(like)).order_by(AtlasThread.last_at.desc()).limit(8)).all()
     return {"threads": [{"id": i, "title": t} for i, t in threads],
-            "items": [{**item_dict(i), "thread": t.title} for i, t in atlas.find_items(db, user, q, None, 8)],
-            "passages": [{"thread_id": p["thread_id"], "title": p["title"], "at": p["at"], "text": p["text"][:400]} for p in atlas.search(db, user, q, k=6)]}
+            "items": [{**item_dict(i), "thread": t.title} for i, t in atlas.find_items(db, owner, q, None, 8)],
+            "passages": [{"thread_id": p["thread_id"], "title": p["title"], "at": p["at"], "text": p["text"][:400]} for p in atlas.search(db, owner, q, k=6)]}
 

@@ -257,6 +257,7 @@ class User(Base):
     must_change_password: Mapped[bool] = mapped_column(Boolean, default=False)   # a password an admin set: change it before anything else
     kb_view_only: Mapped[bool] = mapped_column(Boolean, default=False)   # sees their KBs (releases too) but changes nothing in them
     agentscope: Mapped[bool] = mapped_column(Boolean, default=False)     # may open AgentScope (admins always may)
+    oversight: Mapped[bool] = mapped_column(Boolean, default=False)      # may read anyone's Atlas, read-only, for platform monitoring; set by hand, never shown in the UI
     # the team, as Orbit knows it (work_team.py): what they do, who they report to, and their part in how work moves
     title: Mapped[str] = mapped_column(String(80), default="")           # "Developer", "GA Dev", "Director" …
     org_role: Mapped[str | None] = mapped_column(String(10), nullable=True)   # director | scrum | lead | member; None: not on the team
