@@ -1,0 +1,19 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "sa-api",
+      "runtimeExecutable": "D:/Development/TTU-online/ChatBot/sa-staffing/backend/.venv/Scripts/uvicorn.exe",
+      "runtimeArgs": ["app.main:app", "--port", "8020", "--reload", "--reload-dir", "app"],
+      "cwd": "sa-staffing/backend",
+      "port": 8020
+    },
+    {
+      "name": "sa-web",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": ["run", "dev", "--", "-p", "3020"],
+      "cwd": "sa-staffing/web",
+      "port": 3020
+    }
+  ]
+}

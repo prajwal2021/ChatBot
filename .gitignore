@@ -4,6 +4,9 @@ vectors/.env
 *.env
 .env.*
 !vectors/.env.example
+!sa-staffing/backend/.env.example
+!sa-staffing/web/.env.example
+!sa-staffing/.env.example
 
 # ── Python ─────────────────────────────────────────────────────────────────────
 vectors/.venv/
@@ -55,3 +58,4 @@ AGENTS.md
 .idea/
 *.swp
 *.swo
+sa-staffing/backend/send_test_text.py

@@ -1,0 +1,21 @@
+@import "tailwindcss";
+
+@theme inline {
+  --font-sans: var(--font-inter), ui-sans-serif, system-ui, sans-serif;
+  --color-ink: #0a0a0a;
+  --color-line: #e5e5e5;
+  --color-subtle: #f5f5f5;
+  --color-muted: #6b6b6b;
+  --color-brand: #cc0000;        /* TTU scarlet: buttons, active tab, links */
+  --color-brand-dark: #a30000;
+  --color-brand-soft: #fdecec;
+}
+
+html, body { height: 100%; }
+body { background: #f3f3f3; color: #0a0a0a; font-size: 14px; line-height: 1.5; -webkit-font-smoothing: antialiased; }
+@layer base { * { border-color: #e5e5e5; } } /* in a layer, so border-brand and other classes can override it */
+::selection { background: #cc0000; color: #fff; }
+button { cursor: pointer; }
+button:disabled { cursor: not-allowed; }
+@keyframes rise { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+.rise { animation: rise .18s ease-out; }

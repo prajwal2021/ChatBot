@@ -1,0 +1,58 @@
+# SA Staffing: separate from the chatbot stack and from kb-curation.
+# Run from this folder:  docker compose up -d --build
+#
+# Settings come from sa-staffing/.env (not committed; see .env.example):
+#   SA_DB_PASSWORD      password for the bundled Postgres (internal network only)
+#   SA_BASE_PATH        sub-path the web app is served under, e.g. /sa-staffing
+#   SA_PUBLIC_API_URL   URL the browser uses for the API, e.g. /sa-staffing-api
+#   SA_WEB_ORIGIN       public origin of the web app, for CORS
+#   TWILIO_ACCOUNT_SID / TWILIO_AUTH_TOKEN / TWILIO_FROM   optional; texts are only logged without them
+#   SA_WEB_PORT / SA_API_PORT   host ports, bound to 127.0.0.1 only
+name: sa-staffing
+
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: sa_staffing
+      POSTGRES_USER: sa_staffing
+      POSTGRES_PASSWORD: ${SA_DB_PASSWORD:-sa_staffing}
+    volumes:
+      - sa_db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U sa_staffing -d sa_staffing"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    restart: unless-stopped
+
+  api:
+    build: ./backend
+    environment:
+      DATABASE_URL: postgresql+psycopg://sa_staffing:${SA_DB_PASSWORD:-sa_staffing}@db:5432/sa_staffing
+      WEB_ORIGIN: ${SA_WEB_ORIGIN:-http://localhost:3020}
+      BASE_PATH: ${SA_BASE_PATH:-}
+      TWILIO_ACCOUNT_SID: ${TWILIO_ACCOUNT_SID:-}
+      TWILIO_AUTH_TOKEN: ${TWILIO_AUTH_TOKEN:-}
+      TWILIO_FROM: ${TWILIO_FROM:-}
+    ports:
+      - "127.0.0.1:${SA_API_PORT:-8020}:8000"
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: unless-stopped
+
+  web:
+    build:
+      context: ./web
+      args:
+        NEXT_PUBLIC_API_URL: ${SA_PUBLIC_API_URL:-http://localhost:8020}
+        NEXT_BASE_PATH: ${SA_BASE_PATH:-}
+    ports:
+      - "127.0.0.1:${SA_WEB_PORT:-3020}:3000"
+    depends_on:
+      - api
+    restart: unless-stopped
+
+volumes:
+  sa_db:
