@@ -70,6 +70,7 @@ class AtlasThread(Base):
     error: Mapped[str] = mapped_column(Text, default="")
     placed_by_person: Mapped[bool] = mapped_column(Boolean, default=False) # the person chose its project: the AI doesn't move it
     embedding: Mapped[bytes | None] = mapped_column(LargeBinary)           # of its card (title, summary, topics), to find related threads
+    shape: Mapped[dict | None] = mapped_column(JSONB, nullable=True)        # Claude Code: how it ran (turns, minutes worked, its agents), from the hook
     messages: Mapped[int] = mapped_column(Integer, default=0)
     started_at: Mapped[datetime | None] = mapped_column(TS)
     last_at: Mapped[datetime] = mapped_column(TS, default=now, index=True)  # when it last grew

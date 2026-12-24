@@ -249,3 +249,47 @@ def test_the_install_sets_up_a_local_bridge() -> None:
     assert "orbit_bridge.py" in INSTALL and "--transport http" not in INSTALL       # the connector runs on the person's computer
     assert "ORBIT_TOKEN\" bash" not in INSTALL and "--header" not in INSTALL          # and the key is not put in Claude's config
     assert "verify=False" not in BRIDGE_SCRIPT and "--insecure" not in BRIDGE_SCRIPT and " -k" not in BRIDGE_SCRIPT   # checking is never off
+
+
+@needs_db
+def test_how_a_session_ran_is_kept_with_it(env, monkeypatch) -> None:
+    """The hook also says how a Claude Code session ran (turns, minutes worked, its agents): kept on the thread, cut to
+    what the Sessions view uses; a backfill updates only sessions Atlas already keeps."""
+    from fastapi.testclient import TestClient
+    from sqlalchemy.orm import sessionmaker
+
+    from app import activity_log as al, atlas, atlas_tools
+    from app.db import get_db
+    from app.main import app
+    from app.models import User
+    from app.users import current_user
+
+    s = env[0]
+    fake_ai(monkeypatch, [])
+    monkeypatch.setattr(al, "SessionLocal", sessionmaker(s.get_bind(), expire_on_commit=False))
+    ryan = User(name="Ryan", password_hash="x", personal_kb=True)
+    s.add(ryan)
+    s.commit()
+    app.dependency_overrides[get_db] = lambda: s
+    app.dependency_overrides[current_user] = lambda: ryan
+    c = TestClient(app)
+    try:
+        h = {"Authorization": f"Bearer {c.post('/api/personal/atlas/token').json()['token']}"}
+        c.put("/api/personal/atlas/settings", json={"capture_code": True, "skip_folders": []})
+        shape = {"turns": 3, "worked_ms": 420000, "first": 1.0, "last": 900.0, "first_uuid": "u-1", "created": 1.0, "models": ["claude-opus-5-5"], "junk": "x" * 5000,
+                 "agents": [{"id": "a1", "type": "Explore", "description": "Find the export job", "ms": 61000, "tools": 12, "tokens": 30000, "status": "completed",
+                             "prompt": "never kept"}, "not an agent"]}
+        sent = {"session_id": "sess-9", "cwd": "/Users/ryan/billing", "event": "SessionEnd", "transcript": A, "title": "pick a db", "shape": shape}
+        assert c.post("/api/orbit/hook/claude-code", headers=h, json=sent).json()["atlas"] is True
+        t = c.get("/api/personal/atlas/graph").json()["threads"][0]
+        assert t["shape"]["turns"] == 3 and t["shape"]["worked_ms"] == 420000 and "junk" not in t["shape"]
+        assert t["shape"]["agents"] == [{"id": "a1", "type": "Explore", "description": "Find the export job", "model": "", "started": None, "ms": 61000, "worked_ms": 0,
+                                         "tokens": 30000, "tools": 12, "status": "completed", "background": False}]
+        back = {"session_id": "sess-9", "cwd": "-", "event": "Backfill", "shape": {**shape, "turns": 5}}
+        assert c.post("/api/orbit/hook/claude-code", headers=h, json=back).json() == {"shape": True}
+        assert c.get("/api/personal/atlas/graph").json()["threads"][0]["shape"]["turns"] == 5
+        assert c.post("/api/orbit/hook/claude-code", headers=h, json={**back, "session_id": "unknown"}).json() == {"shape": False}
+        assert len(c.get("/api/personal/atlas/graph").json()["threads"]) == 1                       # a backfill never adds a conversation
+        assert atlas_tools.clean_shape("nope") is None
+    finally:
+        app.dependency_overrides.clear()

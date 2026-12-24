@@ -352,6 +352,7 @@ class HookIn(BaseModel):
     transcript: str = ""
     title: str = ""
     started_at: str | None = None
+    shape: dict | None = None        # how the session ran: turns, minutes worked, the agents it started (atlas_tools.set_shape)
 
 
 class StartIn(BaseModel):
@@ -364,9 +365,13 @@ def hook(b: HookIn, user: User = Depends(token_user), db: Session = Depends(get_
     path = b.cwd.strip()[:1000]
     if not path or not b.session_id:
         raise HTTPException(400, "cwd and session_id are needed")
+    if b.event == "Backfill":                                  # only how a session Atlas already keeps ran: nothing new is stored
+        done = pk_tools.can_use(user) and atlas_tools.set_shape(db, user, b.session_id, b.shape)
+        db.commit()
+        return {"shape": bool(done)}
     kept = False
     if pk_tools.can_use(user):                                 # Atlas keeps it when the person turned that on (its own switch)
-        kept = atlas_tools.capture_code(db, user, b.session_id, path, b.transcript, b.title, _ts(b.started_at), b.event)
+        kept = atlas_tools.capture_code(db, user, b.session_id, path, b.transcript, b.title, _ts(b.started_at), b.event, b.shape)
     f = core.folder_for(db, user, path)
     s = db.scalar(select(OrbitSession).where(OrbitSession.user_id == user.id, OrbitSession.origin == "claude_code",
                                              OrbitSession.external_id == b.session_id[:200]))
@@ -441,7 +446,7 @@ whether to keep it: folders you have not turned on in Orbit are not stored. On S
 folder's work was left off and hands that to Claude. It never blocks Claude: any problem is ignored.
 Config: ~/.config/orbit/config.json {"url": ..., "token": ...}
 """
-import json, os, subprocess, sys, time, urllib.error, urllib.request
+import datetime, json, os, subprocess, sys, time, urllib.error, urllib.request
 
 HOME = os.path.expanduser("~/.config/orbit")
 STATE = os.path.join(HOME, "state.json")
@@ -508,6 +513,115 @@ def condense(path):
     return "\n\n".join(out), title, started
 
 
+IDLE = 300                    # seconds: a longer gap between two rows of a transcript is waiting, not work
+
+
+def _when(ts):
+    try:
+        return datetime.datetime.fromisoformat(str(ts).replace("Z", "+00:00")).timestamp()
+    except ValueError:
+        return None
+
+
+def _span(path):
+    """(first time, last time, seconds worked, rows) of a transcript: gaps longer than IDLE are not counted as work."""
+    first = last = None
+    worked = rows = 0
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            for line in f:
+                at = line.find('"timestamp":"')
+                t = _when(line[at + 13:at + 43].split('"')[0]) if at >= 0 else None
+                if t is None:
+                    continue
+                rows += 1
+                if last is not None and 0 < t - last < IDLE:
+                    worked += t - last
+                first, last = first if first is not None else t, max(last or t, t)
+    except OSError:
+        pass
+    return first, last, worked, rows
+
+
+def shape(path, sid):
+    """How a session ran, for Atlas's Sessions view: its turns, the minutes Claude worked, and every agent it started
+    (what it was for, how long it ran, how much it did). No text of the conversation: that is the transcript's job."""
+    turns, models, first_uuid, cost, results, asked = 0, [], "", {}, {}, {}
+    with open(path, encoding="utf-8", errors="replace") as f:
+        for line in f:
+            try:
+                e = json.loads(line)
+            except ValueError:
+                continue
+            kind = e.get("type")
+            if kind == "cost-state":
+                cost = e
+            if kind not in ("user", "assistant") or e.get("isSidechain"):
+                continue
+            first_uuid = first_uuid or e.get("uuid") or ""
+            msg = e.get("message") or {}
+            content = msg.get("content")
+            if kind == "user" and not e.get("isMeta") and (isinstance(content, str) or any(
+                    isinstance(b, dict) and b.get("type") == "text" for b in content or [])):
+                turns += 1
+            if kind == "assistant":
+                mm = msg.get("model") or ""
+                if mm and mm[0] != "<" and any(ch.isdigit() for ch in mm) and mm not in models:
+                    models.append(mm)
+                for b in content if isinstance(content, list) else []:
+                    if isinstance(b, dict) and b.get("type") == "tool_use" and b.get("name") in ("Agent", "Task"):
+                        asked[b.get("id")] = b.get("input") or {}
+            r = e.get("toolUseResult")
+            if isinstance(r, dict) and r.get("agentId"):
+                results[r["agentId"]] = r
+    first, last, worked, _ = _span(path)
+    agents = []
+    folder = os.path.join(os.path.dirname(path), sid, "subagents")
+    for name in sorted(os.listdir(folder)) if os.path.isdir(folder) else []:
+        if not (name.startswith("agent-") and name.endswith(".jsonl")):
+            continue
+        aid = name[6:-6]
+        try:
+            with open(os.path.join(folder, f"agent-{aid}.meta.json")) as f:
+                meta = json.load(f)
+        except (OSError, ValueError):
+            meta = {}
+        a0, a1, a_worked, a_rows = _span(os.path.join(folder, name))
+        r, inp = results.get(aid) or {}, asked.get(meta.get("toolUseId")) or {}
+        # how long it actually ran: the result's own duration if we have it, else the time it was working (idle trimmed)
+        ran = int(r.get("totalDurationMs") or a_worked * 1000)
+        # done unless the meta says unfinished AND we saw no result AND it was last active in the past 10 minutes
+        done = bool(meta.get("finished")) or r.get("status") in ("completed", "failed", "cancelled") or (a1 is not None and time.time() - a1 > 600)
+        agents.append({"id": aid, "type": meta.get("agentType") or r.get("agentType") or inp.get("subagent_type") or "agent",
+                       "description": (meta.get("description") or inp.get("description") or "")[:200], "model": r.get("resolvedModel") or meta.get("model") or "",
+                       "started": a0, "ms": ran, "worked_ms": int(a_worked * 1000), "tokens": r.get("totalTokens"), "tools": r.get("totalToolUseCount"), "rows": a_rows,
+                       "status": "completed" if done else "running", "background": meta.get("requestShape") == "background"})
+    try:
+        created = os.stat(path).st_birthtime
+    except (OSError, AttributeError):
+        created = first
+    return {"v": 1, "turns": turns, "first": first, "last": last, "worked_ms": int(worked * 1000), "created": created, "first_uuid": first_uuid,
+            "models": models[:8], "api_ms": cost.get("totalAPIDuration"), "tool_ms": cost.get("totalToolDuration"),
+            "lines_added": cost.get("totalLinesAdded"), "lines_removed": cost.get("totalLinesRemoved"), "agents": agents[-300:]}
+
+
+def backfill(cfg):
+    """`orbit_hook.py --backfill`: send how every session on this Mac ran (no text), for the ones Atlas already keeps."""
+    root, sent = os.path.expanduser("~/.claude/projects"), 0
+    for folder in sorted(os.listdir(root)) if os.path.isdir(root) else []:
+        for name in sorted(os.listdir(os.path.join(root, folder))):
+            if not name.endswith(".jsonl"):
+                continue
+            path, sid = os.path.join(root, folder, name), name[:-6]
+            try:
+                r = post(cfg, "/api/orbit/hook/claude-code", {"session_id": sid, "cwd": "-", "event": "Backfill", "shape": shape(path, sid)}, timeout=30)
+            except Exception as e:
+                print(f"{sid}: not sent ({type(e).__name__})")
+                continue
+            sent += 1 if r.get("shape") else 0
+    print(f"Sent how {sent} sessions ran.")
+
+
 def main():
     try:
         event = json.load(sys.stdin)
@@ -536,14 +650,22 @@ def main():
             return
         text, title, started = condense(path)
         if text:
+            try:
+                how = shape(path, sid)
+            except Exception:
+                how = None
             post(cfg, "/api/orbit/hook/claude-code", {"session_id": sid, "cwd": cwd, "event": name, "transcript": text[-400000:],
-                                                      "title": title, "started_at": started}, timeout=20)
+                                                      "title": title, "started_at": started, "shape": how}, timeout=20)
     except Exception:
         pass
 
 
 if __name__ == "__main__":
-    main()
+    if "--backfill" in sys.argv:
+        with open(os.path.join(HOME, "config.json")) as f:
+            backfill(json.load(f))
+    else:
+        main()
 '''
 
 BRIDGE_SCRIPT = r'''#!/usr/bin/env python3

@@ -407,13 +407,41 @@ def _skipped(s: AtlasSetting | None, cwd: str) -> bool:
     return not s or not s.capture_code or any(cwd == f or cwd.startswith(f.rstrip("/") + "/") for f in s.skip_folders or [])
 
 
-def capture_code(db: Session, user: User, session_id: str, cwd: str, text: str, title: str, started_at, event: str) -> bool:
+def clean_shape(shape) -> dict | None:
+    """What the hook says about how a session ran, cut to what the Sessions view uses and to a safe size."""
+    if not isinstance(shape, dict):
+        return None
+    num = lambda v: v if isinstance(v, (int, float)) and not isinstance(v, bool) else None      # noqa: E731
+    agents = [{"id": str(a.get("id") or "")[:40], "type": str(a.get("type") or "agent")[:40], "description": str(a.get("description") or "")[:200],
+               "model": str(a.get("model") or "")[:60], "started": num(a.get("started")), "ms": num(a.get("ms")) or 0, "worked_ms": num(a.get("worked_ms")) or 0,
+               "tokens": num(a.get("tokens")), "tools": num(a.get("tools")), "status": str(a.get("status") or "")[:20], "background": bool(a.get("background"))}
+              for a in (shape.get("agents") or [])[:300] if isinstance(a, dict)]
+    return {"turns": num(shape.get("turns")) or 0, "first": num(shape.get("first")), "last": num(shape.get("last")), "worked_ms": num(shape.get("worked_ms")) or 0,
+            "created": num(shape.get("created")), "first_uuid": str(shape.get("first_uuid") or "")[:60], "models": [str(m)[:60] for m in (shape.get("models") or [])[:8]],
+            "api_ms": num(shape.get("api_ms")), "tool_ms": num(shape.get("tool_ms")), "lines_added": num(shape.get("lines_added")),
+            "lines_removed": num(shape.get("lines_removed")), "agents": agents}
+
+
+def set_shape(db: Session, user: User, session_id: str, shape) -> bool:
+    """Keep how a Claude Code session ran, on the thread Atlas already has for it."""
+    t = db.scalar(select(AtlasThread).options(defer(AtlasThread.text)).where(AtlasThread.user_id == user.id, AtlasThread.origin == "claude_code",
+                                                                             AtlasThread.external_id == session_id[:200]))
+    clean = clean_shape(shape)
+    if t is None or clean is None:
+        return False
+    t.shape = clean
+    return True
+
+
+def capture_code(db: Session, user: User, session_id: str, cwd: str, text: str, title: str, started_at, event: str, shape=None) -> bool:
     """A Claude Code session sent by the hook: kept when the person turned that on, and read once enough is new."""
     if _skipped(db.get(AtlasSetting, user.id), cwd) or not text.strip():
         return False
     fresh = db.scalar(select(AtlasThread.id).where(AtlasThread.user_id == user.id, AtlasThread.origin == "claude_code",
                                                    AtlasThread.external_id == session_id[:200])) is None
     t, _ = atlas.keep(db, user, "claude_code", session_id, text, title=title, folder=cwd, started_at=started_at)
+    if (clean := clean_shape(shape)) is not None:
+        t.shape = clean
     new = len(t.text) - t.read_upto
     go = new > 0 and (fresh or new >= atlas.WAIT_FOR or event in ("SessionEnd", "PreCompact"))
     if go:
