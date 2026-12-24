@@ -35,7 +35,7 @@ def thread_dict(t: AtlasThread, chars: int) -> dict:
     return {"id": t.id, "title": t.title or "Untitled conversation", "origin": t.origin, "project_id": t.project_id, "claude_project": t.claude_project,
             "folder": t.folder, "summary": t.summary, "state": t.state, "topics": t.topics or [], "status": t.status, "error": t.error,
             "messages": t.messages, "chars": chars, "unread": max(chars - t.read_upto, 0), "placed_by_person": t.placed_by_person,
-            "started_at": t.started_at or t.created_at, "last_at": t.last_at}
+            "started_at": t.started_at or t.created_at, "last_at": t.last_at, "shape": t.shape}
 
 
 def item_dict(i: AtlasItem) -> dict:

@@ -2,7 +2,7 @@
 /* Atlas: everything you did in Claude, as one map. Conversations come in from Claude Code, the connector, an export or a
    paste; each is kept whole, read for what was decided and what is still open, filed into a project and connected to the
    conversations it continues. Views: the Map, the Timeline, the Ledger, and Connect. */
-import { CalendarRange, CircleAlert, ListChecks, Network, Plug, Search, Sparkles, Waypoints } from "lucide-react";
+import { CalendarRange, CircleAlert, GitBranch, ListChecks, Network, Plug, Search, Sparkles, Waypoints } from "lucide-react";
 import { useSearchParams } from "next/navigation";
 import { Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import { useApi } from "@/lib/api";
@@ -15,11 +15,12 @@ import { AtlasMap, type Filter } from "./map";
 import { Panel } from "./panel";
 import { Reader } from "./reader";
 import { Ledger, Timeline } from "./views";
+import { Sessions } from "./sessions";
 
-type View = "map" | "timeline" | "ledger" | "connect";
+type View = "map" | "timeline" | "sessions" | "ledger" | "connect";
 const VIEWS: { id: View; label: string; icon: typeof Network }[] = [
   { id: "map", label: "Map", icon: Network }, { id: "timeline", label: "Timeline", icon: CalendarRange },
-  { id: "ledger", label: "Ledger", icon: ListChecks }, { id: "connect", label: "Connect", icon: Plug }];
+  { id: "sessions", label: "Sessions", icon: GitBranch }, { id: "ledger", label: "Ledger", icon: ListChecks }, { id: "connect", label: "Connect", icon: Plug }];
 
 function Welcome({ go }: { go: () => void }) {
   return (
@@ -141,6 +142,7 @@ function Atlas() {
             : empty ? <Welcome go={() => go({ view: "connect" })} />
             : view === "map" ? <AtlasMap g={g} filter={filter} pick={pick} onPick={(p) => go({ pick: p })} onSpot={setSpot} me={me.data?.name ?? ""} />
             : view === "timeline" ? <Timeline g={g} pick={pick} onPick={(p) => go({ pick: p })} onSpot={setSpot} reload={reload} />
+            : view === "sessions" ? <Sessions g={g} onPick={(p) => go({ pick: p })} onSpot={setSpot} />
             : <Ledger g={g} onPick={(p) => go({ pick: p })} onSpot={setSpot} reload={reload} kind={kind} setKind={setKind} />}
         </div>
         {view !== "connect" && <Panel g={g} pick={pick} onPick={(p) => go({ pick: p })} onSpot={setSpot} onAsk={(project) => setAsk({ project })} reload={reload} />}

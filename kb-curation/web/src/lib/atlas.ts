@@ -9,7 +9,29 @@ export type AProject = { id: number; name: string; summary: string; left_off: st
   color: string; aliases: string[]; last_activity_at: string; created_at: string };
 export type AThread = { id: number; title: string; origin: "claude_code" | "connector" | "import" | "paste"; project_id: number | null; claude_project: string;
   folder: string; summary: string; state: ThreadState; topics: string[]; status: "queued" | "reading" | "ready" | "error"; error: string;
-  messages: number; chars: number; unread: number; placed_by_person: boolean; started_at: string; last_at: string };
+  messages: number; chars: number; unread: number; placed_by_person: boolean; started_at: string; last_at: string; shape?: Shape | null };
+
+/** How a Claude Code session ran, from the sync hook: no words of the conversation, only its shape. */
+export type Agent = { id: string; type: string; description: string; model: string; started: number | null; ms: number; worked_ms: number;
+  tokens: number | null; tools: number | null; status: string; background: boolean };
+export type Shape = { turns: number; first: number | null; last: number | null; worked_ms: number; created: number | null; first_uuid: string;
+  models: string[]; api_ms: number | null; tool_ms: number | null; lines_added: number | null; lines_removed: number | null; agents: Agent[] };
+
+/** A span of time as "2h 5m" / "45s". */
+export function dur(ms: number | null | undefined): string {
+  if (!ms || ms < 1000) return ms ? "<1s" : "0s";
+  const s = Math.round(ms / 1000);
+  if (s < 60) return `${s}s`;
+  const m = Math.round(s / 60);
+  if (m < 60) return `${m}m`;
+  return `${Math.floor(m / 60)}h ${m % 60}m`;
+}
+/** A short model name: claude-opus-5-5 → Opus 5.5; gpt-4.1 → GPT-4.1. */
+export function modelName(m: string): string {
+  const c = /claude-([a-z]+)-(\d+)-(\d+)/.exec(m);
+  if (c) return `${c[1][0].toUpperCase()}${c[1].slice(1)} ${c[2]}.${c[3]}`;
+  return m.replace(/^gpt-/, "GPT-").replace(/-/g, " ");
+}
 export type AItem = { id: number; thread_id: number; kind: ItemKind; text: string; detail: string; quote: string; at: number | null; verified: boolean;
   status: string; note: string; by_person: boolean; created_at: string; updated_at: string };
 export type ALink = { id: number; src: number; dst: number; kind: LinkKind; why: string; by_person: boolean };
