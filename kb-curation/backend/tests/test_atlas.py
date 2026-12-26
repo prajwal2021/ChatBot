@@ -364,3 +364,43 @@ def test_each_account_is_private_with_sharing_and_hidden_oversight(env, monkeypa
         assert c.get("/api/personal/atlas/people").json()["options"] == [] and c.get(f"/api/personal/atlas/graph?of={ben.id}").status_code == 404
     finally:
         app.dependency_overrides.clear()
+
+
+@needs_db
+def test_drift_shows_how_far_a_conversation_moved(env) -> None:
+    """Drift comes from the passages' embeddings: near 0 while the conversation reads like its opening, rising when the
+    subject changes; too few passages give nothing."""
+    import numpy as np
+
+    from app import atlas, atlas_tools
+    from app.atlas_models import AtlasChunk, AtlasThread
+    from app.models import User
+
+    s = env[0]
+    u = User(name="Ryan", password_hash="x", personal_kb=True)
+    s.add(u)
+    s.flush()
+    a, b = np.zeros(8, dtype=np.float32), np.zeros(8, dtype=np.float32)
+    a[0], b[1] = 1, 1
+    stays = AtlasThread(user_id=u.id, origin="paste", external_id="s", title="Stays", text="x" * 4000, status="ready")
+    moves = AtlasThread(user_id=u.id, origin="paste", external_id="m", title="Moves", text="x" * 4000, status="ready")
+    short = AtlasThread(user_id=u.id, origin="paste", external_id="t", title="Short", text="x" * 400, status="ready")
+    s.add_all([stays, moves, short])
+    s.flush()
+    for n in range(40):
+        s.add(AtlasChunk(thread_id=stays.id, user_id=u.id, position=n, start=n * 100, text="p", embedding=(a + 0.02 * n * b).tobytes()))
+        s.add(AtlasChunk(thread_id=moves.id, user_id=u.id, position=n, start=n * 100, text="p", embedding=(a if n < 20 else b).tobytes()))
+    s.add(AtlasChunk(thread_id=short.id, user_id=u.id, position=0, start=0, text="p", embedding=a.tobytes()))
+    s.commit()
+    assert atlas.drift(s, short) is None
+    d = atlas.drift(s, stays)
+    assert d["end"] < 0.5 and d["passages"] == 40 and len(d["curve"]) == 40 and d["curve"][0][1] < 0.05
+    d = atlas.drift(s, moves)
+    assert d["end"] > 0.9 and d["label"] == "Far from where it started" and d["peak"] > 0.9
+    assert d["shifts"] and 0.4 < d["shifts"][0] < 0.6                                       # the subject changed half-way
+    # the richer shape from the hook is kept, cut to size
+    sh = atlas_tools.clean_shape({"turns": 2, "ctx": [[0, 1000], [60, 250000], "bad"], "ctx_peak": 250000, "tokens": {"out": 5, "cached": 9, "fresh": 1, "x": 1},
+                                  "compactions": [{"at": 5.0, "trigger": "auto", "pre": 600000, "post": 20000, "junk": 1}],
+                                  "by_model": [{"model": "claude-opus-5-5", "replies": 3, "out": 40}], "tools": [{"name": "Bash", "n": 7}], "tool_calls": 7})
+    assert sh["ctx"] == [[0, 1000], [60, 250000]] and sh["ctx_peak"] == 250000 and sh["tokens"] == {"out": 5, "cached": 9, "fresh": 1}
+    assert sh["compactions"] == [{"at": 5.0, "trigger": "auto", "pre": 600000, "post": 20000}] and sh["by_model"][0]["replies"] == 3 and sh["tools"] == [{"name": "Bash", "n": 7}]

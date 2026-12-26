@@ -400,6 +400,43 @@ def index(db: Session, t: AtlasThread) -> None:
         db.add(AtlasChunk(thread_id=t.id, user_id=t.user_id, position=position + n, start=at, text=p, embedding=vecs[n].tobytes() if vecs else None))
 
 
+DRIFT_FLOOR = 0.35           # the similarity two unrelated subjects still have here (every passage is embedded under the thread's title)
+DRIFT_WORDS = ((0.15, "Stayed on its subject"), (0.35, "Some drift"), (0.6, "Drifted"), (2.0, "Far from where it started"))
+
+
+def drift(db: Session, t: AtlasThread) -> dict | None:
+    """How far a conversation's subject moved from where it began, from the passages' embeddings (no AI call).
+
+    The opening passages are the anchor. Every passage is compared with it; 0 means it reads like the opening, 1 like
+    an unrelated subject. Returns the curve along the conversation (smoothed, at most 120 points of [how far through,
+    drift]), where it ended, its furthest point, and the places the subject changed sharply. None for a short thread
+    or when passages were never embedded."""
+    rows = db.execute(select(AtlasChunk.start, AtlasChunk.embedding).where(AtlasChunk.thread_id == t.id, AtlasChunk.embedding.is_not(None))
+                      .order_by(AtlasChunk.position)).all()
+    if len(rows) < 8:
+        return None
+    v = np.stack([np.frombuffer(e, dtype=np.float32) for _, e in rows])
+    v = v / np.maximum(np.linalg.norm(v, axis=1, keepdims=True), 1e-9)
+    k = max(2, len(v) // 20)
+    anchor = v[:k].mean(0)
+    anchor /= max(float(np.linalg.norm(anchor)), 1e-9)
+    sim = v @ anchor
+    s0 = float(sim[:k].mean())
+    d = np.clip((s0 - sim) / max(s0 - DRIFT_FLOOR, 1e-6), 0, 1)
+    w = max(3, len(d) // 30)
+    smooth = np.convolve(np.pad(d, (w // 2, w - 1 - w // 2), mode="edge"), np.ones(w) / w, mode="valid")
+    total = max(len(t.text), 1)
+    where = [min(1.0, s / total) for s, _ in rows]
+    step = max(1, -(-len(smooth) // 120))
+    curve = [[round(where[i], 4), round(float(smooth[i]), 3)] for i in range(0, len(smooth), step)]
+    end = float(smooth[-max(3, len(smooth) // 5):].mean())
+    top = int(np.argmax(smooth))
+    jumps = np.diff(smooth, prepend=smooth[0])               # a sharp rise: the subject changed here
+    shifts = [round(where[i], 4) for i in np.argsort(-jumps)[:5] if jumps[i] > 0.12]
+    return {"end": round(end, 3), "peak": round(float(smooth[top]), 3), "peak_at": round(where[top], 4), "label": next(w_ for lim, w_ in DRIFT_WORDS if end < lim),
+            "curve": curve, "shifts": sorted(shifts), "passages": len(rows)}
+
+
 def card(db: Session, t: AtlasThread) -> str:
     """A thread in a few lines: what the AI and the search compare threads by."""
     its = db.scalars(select(AtlasItem).where(AtlasItem.thread_id == t.id, AtlasItem.kind.in_(("decision", "task", "milestone")))
@@ -661,6 +698,7 @@ def read_thread(thread_id: int, db: Session | None = None) -> None:
                     db.commit()
             index(db, t)
             db.commit()
+            t.drift = drift(db, t)
             vec = pk.embed([card(db, t)])
             t.embedding = vec[0].tobytes() if vec else None
             place(db, t)

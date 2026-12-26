@@ -9,13 +9,28 @@ export type AProject = { id: number; name: string; summary: string; left_off: st
   color: string; aliases: string[]; last_activity_at: string; created_at: string };
 export type AThread = { id: number; title: string; origin: "claude_code" | "connector" | "import" | "paste"; project_id: number | null; claude_project: string;
   folder: string; summary: string; state: ThreadState; topics: string[]; status: "queued" | "reading" | "ready" | "error"; error: string;
-  messages: number; chars: number; unread: number; placed_by_person: boolean; started_at: string; last_at: string; shape?: Shape | null };
+  messages: number; chars: number; unread: number; placed_by_person: boolean; started_at: string; last_at: string; shape?: Shape | null; drift?: Drift | null };
+
+/** How far a conversation's subject moved from where it began: 0 reads like its opening, 1 like another subject. */
+export type Drift = { end: number; peak: number; peak_at: number; label: string; curve: [number, number][]; shifts: number[]; passages: number };
 
 /** How a Claude Code session ran, from the sync hook: no words of the conversation, only its shape. */
 export type Agent = { id: string; type: string; description: string; model: string; started: number | null; ms: number; worked_ms: number;
   tokens: number | null; tools: number | null; status: string; background: boolean };
 export type Shape = { turns: number; first: number | null; last: number | null; worked_ms: number; created: number | null; first_uuid: string;
-  models: string[]; api_ms: number | null; tool_ms: number | null; lines_added: number | null; lines_removed: number | null; agents: Agent[] };
+  models: string[]; api_ms: number | null; tool_ms: number | null; lines_added: number | null; lines_removed: number | null; agents: Agent[];
+  // from newer hooks: how full the context got ([seconds from the start, tokens]), where it was summarised, and what did the work
+  ctx?: [number, number][]; ctx_peak?: number; ctx_last?: number; replies?: number; tokens?: { out: number; cached: number; fresh: number } | null;
+  compactions?: { at: number | null; trigger: string; pre: number | null; post: number | null }[];
+  by_model?: { model: string; replies: number; out: number }[]; tools?: { name: string; n: number }[]; tool_calls?: number };
+
+/** 698148 → "698k"; 1250000 → "1.3M". */
+export function tok(n: number | null | undefined): string {
+  if (!n) return "0";
+  return n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1000 ? `${Math.round(n / 1000)}k` : String(n);
+}
+/** The context window a session ran with, as far as its fullest reply shows: 1M once it went past 200k. */
+export const windowOf = (peak: number) => (peak > 200_000 ? 1_000_000 : 200_000);
 
 /** A span of time as "2h 5m" / "45s". */
 export function dur(ms: number | null | undefined): string {

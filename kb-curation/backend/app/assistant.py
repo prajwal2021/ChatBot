@@ -442,6 +442,8 @@ class Step:
     calls: list[tuple[str, str, object]]     # (call id, tool name, arguments)
     stop: str                                # end | tools | length | refusal
     raw: object = None                       # what goes back into the conversation
+    context: int = 0                         # tokens the model read for this step (the conversation, sources and tool results so far)
+    out: int = 0                             # tokens it wrote
 
 
 def _claude_tools(names: list[str]) -> list[dict]:
@@ -486,8 +488,10 @@ def _claude_step(model: str, system: str, msgs: list, names: list[str]) -> Itera
     ai._record(model, started, where, result=final)
     calls = [(b.id, b.name, b.input) for b in final.content if b.type == "tool_use"]
     stop = {"refusal": "refusal", "max_tokens": "length"}.get(final.stop_reason, "tools" if calls else "end")
+    u = getattr(final, "usage", None)
+    read = sum(getattr(u, k, 0) or 0 for k in ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens")) if u else 0
     yield "final", Step(text="".join(b.text for b in final.content if b.type == "text"), calls=calls, stop=stop,
-                        raw={"role": "assistant", "content": final.content})
+                        raw={"role": "assistant", "content": final.content}, context=read, out=(getattr(u, "output_tokens", 0) or 0) if u else 0)
 
 
 def _claude_results(results: list[tuple[str, str, bool]]) -> list[dict]:
@@ -556,7 +560,7 @@ def _openai_step(model: str, system: str, msgs: list, names: list[str]) -> Itera
     raw = {"role": "assistant", "content": text or None,
            **({"tool_calls": [{"id": c["id"], "type": "function", "function": {"name": c["name"], "arguments": c["args"] or "{}"}}
                                for c in (calls[i] for i in sorted(calls))]} if calls else {})}
-    yield "final", Step(text=text, calls=parsed, stop=stop, raw=raw)
+    yield "final", Step(text=text, calls=parsed, stop=stop, raw=raw, context=(usage or {}).get("prompt_tokens") or 0, out=(usage or {}).get("completion_tokens") or 0)
 
 
 def _openai_results(results: list[tuple[str, str, bool]]) -> list[dict]:
@@ -607,6 +611,7 @@ def converse(db: Session, scope: Scope, question: str, past: list[dict]) -> Iter
     msgs: list = [*history(past), {"role": "user", "content": question}]
     answer, thinking, n = "", "", 0
     retries = 0
+    began, run = time.monotonic(), {"model": model, "calls": 0, "context": 0, "out": 0}      # how this answer was made, shown under it
     for i in range(MAX_STEPS):
         before, fresh = answer, True
         try:
@@ -631,6 +636,9 @@ def converse(db: Session, scope: Scope, question: str, past: list[dict]) -> Iter
             answer = before
             yield {"type": "retract", "text": answer}
             continue
+        run["calls"] += 1
+        run["context"] = max(run["context"], final.context)   # the most it had in front of it at once
+        run["out"] += final.out
         if final.stop == "refusal":
             if not answer.strip():
                 answer = "I can't help with that request."
@@ -685,7 +693,7 @@ def converse(db: Session, scope: Scope, question: str, past: list[dict]) -> Iter
               "by": turn.passages[k - 1]["by"], "project": turn.passages[k - 1]["project"],
               **({"atlas": turn.passages[k - 1]["atlas"]} if turn.passages[k - 1].get("atlas") else {})} for k in used]
     yield {"type": "result", "text": answer.strip(), "cites": cites, "steps": turn.steps, "thinking": thinking[-6000:], "ask": turn.ask,
-           "saved": turn.saved}
+           "saved": turn.saved, "run": {**run, "ms": int((time.monotonic() - began) * 1000)}}
 
 
 FOLLOW = ("You help a chat with an assistant over a person's own documents. You get the person's last message and the "
@@ -776,7 +784,7 @@ def stream(plan: Plan) -> StreamingResponse:
                 db.execute(delete(PkMessage).where(PkMessage.chat_id == c.id, PkMessage.id >= plan.replace_from))
             asked = PkMessage(chat_id=c.id, user_id=plan.scope.user_id, role="user", content=plan.question, source_ids=plan.source_ids)
             db.add(asked)
-            meta = {k: result[k] for k in ("steps", "thinking", "ask", "saved") if result[k]}
+            meta = {k: result[k] for k in ("steps", "thinking", "ask", "saved", "run") if result.get(k)}
             reply = PkMessage(chat_id=c.id, user_id=plan.scope.user_id, role="assistant", content=result["text"], citations=result["cites"],
                               source_ids=plan.source_ids, meta=meta)
             db.add(reply)

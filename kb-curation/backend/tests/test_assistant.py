@@ -113,6 +113,7 @@ def test_assistant_chat(env, monkeypatch, tmp_path) -> None:
         m = done["message"]
         assert [x["n"] for x in m["citations"]] == [1] and m["citations"][0]["source_id"] == leave      # [9] was never shown: dropped
         assert [x["tool"] for x in m["meta"]["steps"]] == ["search_sources", "read_source"]
+        assert m["meta"]["run"]["model"] == "gpt-test" and m["meta"]["run"]["calls"] == 2 and m["meta"]["run"]["ms"] >= 0      # how the answer was made
         cid = done["chat"]["id"]
         assert done["question"]["content"] == "How much leave do staff get?" and done["question"]["id"] < m["id"]
         assert c.get(f"{P}/chats/{cid}").json()["messages"][1]["meta"]["followups"] == ["What about part-time staff?"]
