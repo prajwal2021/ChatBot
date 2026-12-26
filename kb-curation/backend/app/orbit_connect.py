@@ -547,6 +547,7 @@ def shape(path, sid):
     """How a session ran, for Atlas's Sessions view: its turns, the minutes Claude worked, and every agent it started
     (what it was for, how long it ran, how much it did). No text of the conversation: that is the transcript's job."""
     turns, models, first_uuid, cost, results, asked = 0, [], "", {}, {}, {}
+    ctx, seen, by_model, tools, compactions, out_tokens, read_tokens, new_tokens = [], set(), {}, {}, [], 0, 0, 0
     with open(path, encoding="utf-8", errors="replace") as f:
         for line in f:
             try:
@@ -556,6 +557,9 @@ def shape(path, sid):
             kind = e.get("type")
             if kind == "cost-state":
                 cost = e
+            if kind == "system" and e.get("subtype") == "compact_boundary":      # the conversation was summarised to make room
+                cm = e.get("compactMetadata") or {}
+                compactions.append({"at": _when(e.get("timestamp")), "trigger": cm.get("trigger"), "pre": cm.get("preTokens"), "post": cm.get("postTokens")})
             if kind not in ("user", "assistant") or e.get("isSidechain"):
                 continue
             first_uuid = first_uuid or e.get("uuid") or ""
@@ -565,6 +569,20 @@ def shape(path, sid):
                     isinstance(b, dict) and b.get("type") == "text" for b in content or [])):
                 turns += 1
             if kind == "assistant":
+                u, mid = msg.get("usage") or {}, msg.get("id") or e.get("uuid")
+                if u and mid not in seen:                      # one reply is written as several rows: count its usage once
+                    seen.add(mid)
+                    size = (u.get("input_tokens") or 0) + (u.get("cache_read_input_tokens") or 0) + (u.get("cache_creation_input_tokens") or 0)
+                    ctx.append((_when(e.get("timestamp")), size))
+                    out_tokens += u.get("output_tokens") or 0
+                    read_tokens += u.get("cache_read_input_tokens") or 0
+                    new_tokens += (u.get("input_tokens") or 0) + (u.get("cache_creation_input_tokens") or 0)
+                    m = by_model.setdefault(msg.get("model") or "?", {"replies": 0, "out": 0})
+                    m["replies"] += 1
+                    m["out"] += u.get("output_tokens") or 0
+                for b in content if isinstance(content, list) else []:
+                    if isinstance(b, dict) and b.get("type") == "tool_use":
+                        tools[b.get("name") or "?"] = tools.get(b.get("name") or "?", 0) + 1
                 mm = msg.get("model") or ""
                 if mm and mm[0] != "<" and any(ch.isdigit() for ch in mm) and mm not in models:
                     models.append(mm)
@@ -600,9 +618,20 @@ def shape(path, sid):
         created = os.stat(path).st_birthtime
     except (OSError, AttributeError):
         created = first
-    return {"v": 1, "turns": turns, "first": first, "last": last, "worked_ms": int(worked * 1000), "created": created, "first_uuid": first_uuid,
+    # the context over time, thinned to at most 240 points (the fullest reply of each stretch), as [seconds from the start, tokens]
+    step = max(1, -(-len(ctx) // 240))
+    curve = []
+    for i in range(0, len(ctx), step):
+        t, size = max(ctx[i:i + step], key=lambda x: x[1])
+        curve.append([int((t or first or 0) - (first or 0)), size])
+    peak = max((c[1] for c in ctx), default=0)
+    return {"v": 2, "turns": turns, "first": first, "last": last, "worked_ms": int(worked * 1000), "created": created, "first_uuid": first_uuid,
             "models": models[:8], "api_ms": cost.get("totalAPIDuration"), "tool_ms": cost.get("totalToolDuration"),
-            "lines_added": cost.get("totalLinesAdded"), "lines_removed": cost.get("totalLinesRemoved"), "agents": agents[-300:]}
+            "lines_added": cost.get("totalLinesAdded"), "lines_removed": cost.get("totalLinesRemoved"), "agents": agents[-300:],
+            "ctx": curve, "ctx_peak": peak, "ctx_last": ctx[-1][1] if ctx else 0, "replies": len(ctx),
+            "tokens": {"out": out_tokens, "cached": read_tokens, "fresh": new_tokens}, "compactions": compactions[-40:],
+            "by_model": [{"model": k, **v} for k, v in sorted(by_model.items(), key=lambda kv: -kv[1]["replies"]) if k and k[0] != "<"][:8],
+            "tools": [{"name": k, "n": n} for k, n in sorted(tools.items(), key=lambda kv: -kv[1])[:10]], "tool_calls": sum(tools.values())}
 
 
 def backfill(cfg):

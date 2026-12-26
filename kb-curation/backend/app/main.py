@@ -86,6 +86,7 @@ async def lifespan(_: FastAPI):
         con.exec_driver_sql("ALTER TABLE sources ADD COLUMN IF NOT EXISTS exclude JSONB DEFAULT '[]'::jsonb")
         for col in ("title VARCHAR(80) DEFAULT ''", "org_role VARCHAR(10)", "manager_id INTEGER", "also_reports_to JSONB DEFAULT '[]'::jsonb"):
             con.exec_driver_sql(f"ALTER TABLE users ADD COLUMN IF NOT EXISTS {col}")           # the team in Orbit (work_team.py)
+        con.exec_driver_sql("ALTER TABLE atlas_threads ADD COLUMN IF NOT EXISTS drift JSONB")           # how far a conversation moved from its start
         con.exec_driver_sql("ALTER TABLE atlas_threads ADD COLUMN IF NOT EXISTS shape JSONB")           # how a Claude Code session ran
         con.exec_driver_sql("ALTER TABLE users ADD COLUMN IF NOT EXISTS oversight BOOLEAN DEFAULT FALSE")  # Atlas platform oversight
         for col in ("reviewer_id INTEGER", "requested_by INTEGER"):

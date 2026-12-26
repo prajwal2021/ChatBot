@@ -419,7 +419,17 @@ def clean_shape(shape) -> dict | None:
     return {"turns": num(shape.get("turns")) or 0, "first": num(shape.get("first")), "last": num(shape.get("last")), "worked_ms": num(shape.get("worked_ms")) or 0,
             "created": num(shape.get("created")), "first_uuid": str(shape.get("first_uuid") or "")[:60], "models": [str(m)[:60] for m in (shape.get("models") or [])[:8]],
             "api_ms": num(shape.get("api_ms")), "tool_ms": num(shape.get("tool_ms")), "lines_added": num(shape.get("lines_added")),
-            "lines_removed": num(shape.get("lines_removed")), "agents": agents}
+            "lines_removed": num(shape.get("lines_removed")), "agents": agents,
+            # how full the context got over time, where it was summarised, and what did the work
+            "ctx": [[num(p[0]) or 0, num(p[1]) or 0] for p in (shape.get("ctx") or [])[:240] if isinstance(p, (list, tuple)) and len(p) == 2],
+            "ctx_peak": num(shape.get("ctx_peak")) or 0, "ctx_last": num(shape.get("ctx_last")) or 0, "replies": num(shape.get("replies")) or 0,
+            "tokens": {k: num((shape.get("tokens") or {}).get(k)) or 0 for k in ("out", "cached", "fresh")} if isinstance(shape.get("tokens"), dict) else None,
+            "compactions": [{"at": num(c.get("at")), "trigger": str(c.get("trigger") or "")[:20], "pre": num(c.get("pre")), "post": num(c.get("post"))}
+                            for c in (shape.get("compactions") or [])[:40] if isinstance(c, dict)],
+            "by_model": [{"model": str(m.get("model") or "")[:60], "replies": num(m.get("replies")) or 0, "out": num(m.get("out")) or 0}
+                         for m in (shape.get("by_model") or [])[:8] if isinstance(m, dict)],
+            "tools": [{"name": str(x.get("name") or "")[:60], "n": num(x.get("n")) or 0} for x in (shape.get("tools") or [])[:10] if isinstance(x, dict)],
+            "tool_calls": num(shape.get("tool_calls")) or 0}
 
 
 def set_shape(db: Session, user: User, session_id: str, shape) -> bool:

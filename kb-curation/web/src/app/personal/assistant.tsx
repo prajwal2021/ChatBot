@@ -16,7 +16,8 @@ export type Step = { id: string; tool: string; label: string; status: "running" 
 export type Ask = { question: string; options: string[]; multiple: boolean };
 export type Feedback = { rating: "up" | "down"; note: string; at: string };
 export type Meta = { steps?: Step[]; thinking?: string; ask?: Ask; followups?: string[]; saved?: { id: number; title: string }[]; feedback?: Feedback;
-  via?: string };                                       // "Claude", "Claude Code": said in Claude and saved back with the connector
+  via?: string;                                         // "Claude", "Claude Code": said in Claude and saved back with the connector
+  run?: { model: string; calls: number; context: number; out: number; ms: number } };   // how the answer was made
 export type Msg = { id: number; role: "user" | "assistant"; content: string; citations: Cite[]; source_ids?: number[]; meta?: Meta;
   pending?: boolean; stopped?: boolean };
 type Event =
@@ -26,6 +27,11 @@ type Event =
   | { type: "title"; chat: unknown };
 
 const TEMP_USER = -1, TEMP_REPLY = -2;
+/** claude-sonnet-5-5 → Sonnet 5.5; gpt-4.1 → GPT-4.1. */
+const prettyModel = (m: string) => {
+  const c = /claude-([a-z]+)-(\d+)-(\d+)/.exec(m);
+  return c ? `${c[1][0].toUpperCase()}${c[1].slice(1)} ${c[2]}.${c[3]}` : m.replace(/^gpt-/, "GPT-");
+};
 
 /** Talk to a streaming chat endpoint. `body` adds the endpoint's own fields (chat_id, source_ids, about…). */
 export function useAssistant<C>({ url, body, onChat, onNote, onError }: {
@@ -370,6 +376,13 @@ export function Thread({ msgs, busy, readOnly, onSend, onCite, onSaveNote, citeE
                 {!readOnly && onPatch && <Rate m={m} onRated={(f) => onPatch(m.id, (x) => ({ ...x, meta: { ...x.meta, feedback: f ?? undefined } }))} />}
                 {onSaveNote && !readOnly && !m.meta?.ask && <IconBtn label="Save as note" onClick={() => onSaveNote(m)}><NotebookPen className="size-3.5" /></IconBtn>}
                 {m.meta?.feedback?.rating === "down" && <span className="ml-1 text-[11.5px] text-neutral-400">Thanks, noted.</span>}
+                {m.meta?.run && (
+                  <span className="ml-auto flex items-center gap-1.5 pl-2 text-[11.5px] tabular-nums text-neutral-400" title={`Model ${m.meta.run.model} · ${m.meta.run.calls} model ${m.meta.run.calls === 1 ? "call" : "calls"} · read up to ${m.meta.run.context.toLocaleString()} tokens at once · wrote ${m.meta.run.out.toLocaleString()} tokens`}>
+                    <span className="font-medium text-neutral-500">{prettyModel(m.meta.run.model)}</span>
+                    <span>· {m.meta.run.ms < 60000 ? `${Math.max(1, Math.round(m.meta.run.ms / 1000))}s` : `${Math.floor(m.meta.run.ms / 60000)}m ${Math.round((m.meta.run.ms % 60000) / 1000)}s`}</span>
+                    {m.meta.run.context > 0 && <span>· {m.meta.run.context >= 1000 ? `${Math.round(m.meta.run.context / 1000)}k` : m.meta.run.context} context</span>}
+                  </span>
+                )}
               </div>
             )}
             {isLast && !readOnly && !busy && !!m.meta?.followups?.length && (
